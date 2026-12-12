@@ -1,0 +1,13 @@
+# Adopts the existing ModStudio service; all secret environment values stay in Render.
+services:
+  - type: web
+    name: modstudio-discord
+    runtime: node
+    repo: https://github.com/TysonCCA/modstudio
+    branch: main
+    region: frankfurt
+    plan: free
+    buildCommand: npm ci --omit=dev && node --check backend.mjs
+    startCommand: node backend.mjs
+    healthCheckPath: /health
+    autoDeployTrigger: commit
