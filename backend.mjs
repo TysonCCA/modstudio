@@ -1,0 +1,41 @@
+import http from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {createHash,timingSafeEqual} from 'node:crypto';
+
+const GUILD=process.env.DISCORD_GUILD_ID||'';
+const TOKEN=process.env.DISCORD_BOT_TOKEN||'';
+const PASS=process.env.ADMIN_PASSWORD||'';
+const USER=process.env.ADMIN_USER||'admin';
+const PORT=Number(process.env.PORT||3000);
+const ID=/^\d{17,20}$/;
+const configured=ID.test(GUILD)&&TOKEN.length>30&&PASS.length>=16;
+const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'};
+function reply(res,status,data,type='application/json; charset=utf-8',extra={}){res.writeHead(status,{...headers,'Content-Type':type,...extra});res.end(type.startsWith('application/json')?JSON.stringify(data):data);}
+const digest=s=>createHash('sha256').update(s).digest();
+function auth(req){const h=req.headers.authorization||'';if(!h.startsWith('Basic '))return false;return timingSafeEqual(digest(h.slice(6)),digest(Buffer.from(USER+':'+PASS).toString('base64')));}
+function fail(message,status=400){const e=new Error(message);e.status=status;throw e;}
+async function discord(path,method='GET',body){let r;try{r=await fetch('https://discord.com/api/v10'+path,{method,headers:{Authorization:'Bot '+TOKEN,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(12000)});}catch{fail('Discord ist gerade nicht erreichbar.',502);}if(!r.ok){if(r.status===429)fail('Discord-Ratenlimit erreicht. Bitte später erneut versuchen.',429);if(r.status===401)fail('Discord-Bot-Zugangsdaten ungültig.',502);if(r.status===403||r.status===404)fail('Bot hat keinen Zugriff auf den Server oder Kanal.',403);if(r.status===400)fail('Discord hat die Nachricht abgelehnt. Prüfe Inhalte, Bilder und Länge.',400);fail('Discord API meldet einen Fehler.',502);}return r.status===204?null:r.json();}
+async function channels(){return (await discord('/guilds/'+GUILD+'/channels')).filter(c=>[0,5].includes(c.type)).map(c=>({id:c.id,name:c.name}));}
+function str(v,max=1000){return typeof v==='string'?v.trim().slice(0,max):'';}
+function url(v){try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password?u.href.slice(0,2000):'';}catch{return '';}}
+function payload(m){if(!m||typeof m!=='object')fail('Nachricht fehlt.');const title=str(m.title,160);if(!title)fail('Titel fehlt.');const parts=[];let textCount=0;const addText=v=>{if(v){textCount+=v.length;parts.push({type:10,content:v});}};const sep=()=>parts.push({type:14,divider:true,spacing:1});const media=v=>{const u=url(v);if(u)parts.push({type:12,items:[{media:{url:u}}]});};const buttons=[];const addButton=(label,u)=>{u=url(u);if(u&&buttons.length<5)buttons.push({type:2,style:5,label:str(label,80)||'Öffnen',url:u});};addText(str(m.subtitle,200));addText('## '+title);addText([str(m.category,100),str(m.version,100)].filter(Boolean).join(' · '));media(m.banner);addText(str(m.description,2400));if(m.extra){sep();addText(str(m.extra,650));}if(!m.banner){media(m.before);media(m.after);}for(const b of (Array.isArray(m.blocks)?m.blocks:[]).slice(0,6)){if(!b)continue;if(b.type==='text')addText(str(b.content,650));else if(b.type==='image')media(b.url);else if(b.type==='divider')sep();else if(b.type==='button')addButton(b.label,b.url);}if(m.download&&!m.role)addButton(m.buttonLabel||'Download',m.download);if(m.role)fail('Exklusive Downloads benötigen eine separate Zugriffskontrolle.');addButton('Discord Community','https://discord.gg/4xsXZFhyDQ');if(buttons.length)parts.push({type:1,components:buttons});addText(str(m.footer,300));if(textCount>4000)fail('Die Nachricht enthält mehr als 4000 Zeichen. Kürze die Textblöcke.');if(parts.length>23)fail('Zu viele Komponenten.');const accent=/^#[0-9a-f]{6}$/i.test(m.color||'')?parseInt(m.color.slice(1),16):0xb5a0ff;return {flags:32768,components:[{type:17,accent_color:accent,components:parts}],allowed_mentions:{parse:[]}};}
+async function readJSON(req){if(!String(req.headers['content-type']||'').startsWith('application/json'))fail('JSON erforderlich.',415);const origin=req.headers.origin;if(origin&&origin!=='https://'+req.headers.host&&origin!=='http://'+req.headers.host)fail('Origin nicht erlaubt.',403);let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>65536)fail('Nachricht zu groß.',413);chunks.push(c);}try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{fail('Ungültiges JSON.');}}
+const files=new Map([['/style.css',['style.css','text/css']],['/studio.js',['studio.js','text/javascript']],['/advanced.js',['advanced.js','text/javascript']],['/compare.js',['compare.js','text/javascript']],['/catalog-export.js',['catalog-export.js','text/javascript']],['/compare.html',['compare.html','text/html']],['/favicon.svg',['favicon.svg','image/svg+xml']]]);
+const failures=new Map();
+const server=http.createServer(async(req,res)=>{try{
+ const path=new URL(req.url,'http://localhost').pathname;
+ if(path==='/health')return reply(res,200,{ok:true,configured});
+ if(!configured)return reply(res,503,'Mod Studio ist eingerichtet, aber die geschützten Umgebungsvariablen DISCORD_BOT_TOKEN und ADMIN_PASSWORD (mindestens 16 Zeichen) fehlen oder sind ungültig.','text/plain; charset=utf-8');
+ const ip=req.socket.remoteAddress||'unknown';const now=Date.now();const previous=failures.get(ip);if(previous&&previous.until>now&&previous.count>=25)return reply(res,429,'Zu viele fehlgeschlagene Anmeldungen.','text/plain');
+ if(!auth(req)){if(failures.size>1000)failures.clear();failures.set(ip,previous&&previous.until>now?{...previous,count:previous.count+1}:{until:now+60000,count:1});return reply(res,401,'Bitte Admin-Zugang eingeben.','text/plain; charset=utf-8',{'WWW-Authenticate':'Basic realm="Mod Studio", charset="UTF-8"'});}
+ failures.delete(ip);
+ if(path==='/api/live/channels'&&req.method==='GET')return reply(res,200,await channels());
+ if(path==='/api/live/publish'&&req.method==='POST'){const d=await readJSON(req);if(!ID.test(d.channel||'')||!(await channels()).some(c=>c.id===d.channel))fail('Kanal gehört nicht zum konfigurierten Server.',403);if(d.edit)fail('Bearbeiten vorhandener Nachrichten wird in dieser Version nicht unterstützt.');const j=await discord('/channels/'+d.channel+'/messages','POST',payload(d.item));return reply(res,200,{id:j.id,url:'https://discord.com/channels/'+GUILD+'/'+d.channel+'/'+j.id});}
+ if(req.method!=='GET')return reply(res,405,{error:'Methode nicht erlaubt.'});
+ if(path==='/'||path==='/studio.html'){let html=await readFile(new URL('./studio.html',import.meta.url),'utf8');html=html.replace('src="./demo-api.js"','src="./live-api.js"').replace(/<p class="pages-notice">[\s\S]*?<\/p>/,'<p class="pages-notice">Geschütztes Creator Studio · Discord-Nachrichtenversand aktiv, sofern der Bot Server- und Kanalzugriff hat. Entwürfe bleiben lokal. Uploads, Tickets, Planung und Rollen sind noch nicht angebunden.</p>').replace('href="./index.html"','href="https://tysoncca.github.io/modstudio/"').replace('id="editExisting"','id="editExisting" disabled');return reply(res,200,html,'text/html; charset=utf-8');}
+ if(path==='/live-api.js'){let js=await readFile(new URL('./demo-api.js',import.meta.url),'utf8');js=js.replace("if(p==='/api/items'){","if(p==='/api/channels')return realFetch('/api/live/channels');\n   if(p==='/api/publish'){const item=s.items.find(x=>x.id===d.id);if(!item)return response({error:'Entwurf nicht gefunden.'},404);return realFetch('/api/live/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({item,channel:d.channel,edit:!!d.edit})});}\n   if(p==='/api/items'){").replace("'Discord backend':false","'Discord backend':true");return reply(res,200,js,'text/javascript; charset=utf-8');}
+ if(path==='/demo-api.js')return reply(res,200,await readFile(new URL('./demo-api.js',import.meta.url),'utf8'),'text/javascript; charset=utf-8');
+ if(files.has(path)){const [name,type]=files.get(path);return reply(res,200,await readFile(new URL('./'+name,import.meta.url)),type);}
+ return reply(res,404,{error:'Nicht gefunden.'});
+ }catch(e){if(!res.headersSent)reply(res,e.status||500,{error:e.status?e.message:'Interner Serverfehler.'});else res.end();}});
+server.listen(PORT,'0.0.0.0');
