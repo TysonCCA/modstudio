@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="de" data-runtime="preview">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08090e">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="Dein privater Zugang zum Mod Studio. Gestalte Releases und individuelle Discord-Nachrichten.">
+  <title>Creator Login · Mod Studio</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./login.css">
+  <script src="./login.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#access">Zur Anmeldung</a>
+  <div class="atmosphere" aria-hidden="true"><div class="ambient ambient-one"></div><div class="ambient ambient-two"></div><div class="grain"></div></div>
+  <div class="login-page">
+    <header class="login-header">
+      <a class="brand" href="https://tysoncca.github.io/modstudio/" aria-label="Mod Studio – zur Website">
+        <span class="brand-symbol" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M6 24V8l10 11L26 8v16M6 8l10 11L26 8" stroke="currentColor" stroke-width="2.3" stroke-linecap="square" stroke-linejoin="miter"/></svg></span>
+        <span class="brand-wordmark">MOD STUDIO<span>INDEPENDENT BY DESIGN</span></span>
+      </a>
+      <a class="back-link" href="https://tysoncca.github.io/modstudio/"><span>Zur Website</span><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M5 10h10M10 5l5 5-5 5" stroke="currentColor" stroke-width="1.5"/></svg></a>
+    </header>
+
+    <main class="login-layout">
+      <section class="intro" aria-labelledby="intro-title">
+        <div class="eyebrow intro-eyebrow"><span class="small-line"></span> YOUR SPACE TO CREATE</div>
+        <h1 id="intro-title">Dein Studio. <span>Deine Handschrift.</span></h1>
+        <p class="intro-copy">Für Ideen, die man sieht.<br>Und Releases, die in Erinnerung bleiben.</p>
+
+        <div class="artwork" aria-hidden="true">
+          <div class="artwork-grid"></div>
+          <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+          <div class="sculpture">
+            <div class="glass-plane plane-back"><span class="edge-detail"></span></div>
+            <div class="glass-plane plane-middle"></div>
+            <div class="glass-plane plane-front">
+              <span class="plane-corner corner-one"></span><span class="plane-corner corner-two"></span>
+              <svg class="sculpture-mark" viewBox="0 0 160 160" fill="none"><defs><linearGradient id="mark-light" x1="20" y1="20" x2="140" y2="150"><stop stop-color="#fff"/><stop offset=".48" stop-color="#c6b8eb"/><stop offset="1" stop-color="#69617f"/></linearGradient></defs><path d="M35 119V41L80 90l45-49v78" stroke="url(#mark-light)" stroke-width="13" stroke-linejoin="miter"/><path d="M35 41L80 90l45-49" stroke="#fff" stroke-opacity=".6" stroke-width="1"/></svg>
+              <div class="plane-bottom"><span>MOD / STUDIO</span><span>© 2026</span></div>
+            </div>
+          </div>
+          <div class="art-caption"><span class="caption-dot"></span> BUILT AROUND YOUR VISION<span class="caption-line"></span><span>01 — ∞</span></div>
+        </div>
+        <div class="intro-foot"><span>DESIGN.</span><span>COMPARE.</span><span>PUBLISH.</span><span class="intro-foot-line"></span></div>
+      </section>
+
+      <section class="access" id="access" aria-labelledby="login-title" tabindex="-1">
+        <div class="login-card">
+          <div class="card-light" aria-hidden="true"></div>
+          <div class="card-top"><span class="eyebrow">CREATOR ACCESS</span><span class="lock-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="6" y="10" width="12" height="10" rx="3" stroke="currentColor" stroke-width="1.3"/><path d="M8.5 10V7a3.5 3.5 0 0 1 7 0v3M12 14v2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span></div>
+          <h2 id="login-title">Willkommen zurück<span>.</span></h2>
+          <p class="card-copy">Dein nächster Release beginnt hier.</p>
+
+          <div id="preview-notice" class="preview-notice"><p>Dein Creator-Zugang wartet auf dich.</p><a class="submit-button" href="https://modstudio-discord.onrender.com/login">Zum sicheren Login <span aria-hidden="true">↗</span></a></div>
+          <form id="login-form" action="/api/auth/login" method="post" hidden>
+            <div class="form-field">
+              <label for="username">Benutzername</label>
+              <div class="input-wrap"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="6.5" r="3" stroke="currentColor" stroke-width="1.3"/><path d="M4 17v-1a6 6 0 0 1 12 0v1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Dein Benutzername" maxlength="100" required></div>
+            </div>
+            <div class="form-field">
+              <label for="password">Passwort</label>
+              <div class="input-wrap password-wrap"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="4.5" y="8.5" width="11" height="8" rx="2" stroke="currentColor" stroke-width="1.3"/><path d="M7 8.5V6a3 3 0 0 1 6 0v2.5M10 12v1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><input id="password" name="password" type="password" autocomplete="current-password" placeholder="Dein Passwort" maxlength="512" required><button id="toggle-password" class="password-toggle" type="button" aria-label="Passwort anzeigen" aria-pressed="false" aria-controls="password"><svg class="eye-open" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5Z" stroke="currentColor" stroke-width="1.3"/><circle cx="10" cy="10" r="2" stroke="currentColor" stroke-width="1.3"/></svg><svg class="eye-closed" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m3 3 14 14M8 5.3A10 10 0 0 1 10 5c5 0 8 5 8 5a14 14 0 0 1-3 3.3M5.2 6.7A14 14 0 0 0 2 10s3 5 8 5c.7 0 1.4-.1 2-.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button></div>
+              <span class="caps-notice" id="caps-notice" hidden>Feststelltaste ist aktiviert.</span>
+            </div>
+            <div id="login-status" class="login-status" role="status" aria-live="polite" tabindex="-1" hidden></div>
+            <button type="submit" id="login-submit" class="submit-button"><span class="submit-label">Studio öffnen</span><span class="submit-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none"><path d="M4 10h12M11 5l5 5-5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="spinner" aria-hidden="true"></span></button>
+            <p class="login-hint">Dein privater Creator-Workspace.</p>
+          </form>
+          <noscript><p class="noscript-note">Aktiviere JavaScript, um dich im Creator Studio anzumelden.</p></noscript>
+          <div class="card-footer"><span class="footer-dot" aria-hidden="true"></span><span>DEIN ZUGANG. DEIN STUDIO.</span><span class="footer-monogram" aria-hidden="true">M / S</span></div>
+        </div>
+        <p class="under-card">Hier entstehen die nächsten Details.</p>
+      </section>
+    </main>
+
+    <footer class="login-footer"><span>© <span id="current-year">2026</span> MOD STUDIO</span><span class="footer-note">MADE FOR YOUR NEXT CHAPTER.</span><a href="https://discord.gg/4xsXZFhyDQ" target="_blank" rel="noopener noreferrer">Community <span aria-hidden="true">↗</span></a></footer>
+  </div>
+</body>
+</html>

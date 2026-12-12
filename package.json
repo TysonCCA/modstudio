@@ -1,0 +1,12 @@
+{
+  "name": "mod-studio",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Mod Studio collection and authenticated Discord creator workspace",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node backend.mjs",
+    "test": "node --test tests/backend.test.mjs"
+  }
+}
