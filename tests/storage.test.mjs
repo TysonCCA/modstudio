@@ -176,3 +176,36 @@ test('a confirmed Discord send never becomes a retry-inducing 500 when file gran
  const response=await app.post('/api/live/publish',{id:item.id,channel:'1581314690166947000'});
  assert.equal(response.status,200);const result=await response.json();assert.match(result.url,/discord.com/);assert.match(result.warning,/nicht erneut senden/);assert.equal(app.messages.length,1);assert.equal(confirmations,3);
 });
+
+
+test('file HEAD checks the same private/public gate and returns safe metadata without a GET redirect',async t=>{
+ const app=await setup(t),file=await app.upload('Privat \"Pack\".zip',zip);
+ const privateHead=await app.request('/files/'+file.id,{method:'HEAD'});
+ assert.equal(privateHead.status,404);
+ assert.equal(privateHead.headers.get('content-disposition'),null);
+ assert.equal(privateHead.headers.get('content-length'),null);
+ assert.equal(privateHead.headers.get('location'),null);
+ assert.equal(await privateHead.text(),'');
+ const authenticatedHead=await app.request('/files/'+file.id,{method:'HEAD',...app.auth});
+ assert.equal(authenticatedHead.status,200);
+ assert.equal(authenticatedHead.headers.get('content-type'),'application/zip');
+ assert.equal(authenticatedHead.headers.get('content-length'),String(zip.length));
+ assert.equal(authenticatedHead.headers.get('content-disposition'),disposition(file));
+ assert.equal(authenticatedHead.headers.get('location'),null);
+ assert.equal(await authenticatedHead.text(),'');
+ const saved=await (await app.post('/api/items',{title:'Public download',type:'mod',attachments:[file],published:true})).json();
+ const publicHead=await app.request('/files/'+file.id,{method:'HEAD'});
+ assert.equal(publicHead.status,200);
+ assert.equal(publicHead.headers.get('content-type'),'application/zip');
+ assert.equal(publicHead.headers.get('content-length'),String(zip.length));
+ assert.equal(publicHead.headers.get('content-disposition'),disposition(file));
+ assert.equal(publicHead.headers.get('location'),null);
+ assert.equal(await publicHead.text(),'');
+ const get=await app.request('/files/'+file.id);
+ assert.equal(get.status,302);
+ assert.match(get.headers.get('location'),/^https:\/\/storage\.example\/download\//);
+ await app.post('/api/items',{...saved,published:false});
+ assert.equal((await app.request('/files/'+file.id,{method:'HEAD'})).status,404);
+ const absent=await app.request('/files/11111111-1111-4111-8111-111111111111',{method:'HEAD',...app.auth});
+ assert.equal(absent.status,404);assert.equal(absent.headers.get('content-disposition'),null);
+});

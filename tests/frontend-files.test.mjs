@@ -116,3 +116,65 @@ test('canceling an active upload never attaches it and prevents the verification
  assert.equal(harness.context.ModStudioUploads.hasActiveUploads(),false);assert.equal(harness.context.ModStudioUploads.snapshot().attachments.length,0);
  assert.equal(harness.calls.some(c=>c.path==='/api/uploads/complete'),false);
 });
+
+const studioSource=await readFile(new URL('../studio.js',import.meta.url),'utf8');
+const publicSource=await readFile(new URL('../site.js',import.meta.url),'utf8');
+function rendererDOM(){
+ const nodes=new Map();
+ function element(tag='div',text=''){
+  const node=new Element(tag,text);
+  node.prepend=(...children)=>node.children.unshift(...children);
+  node.getAttribute=name=>node.attrs[name];node.removeAttribute=name=>delete node.attrs[name];
+  node.classList.contains=()=>false;node.style.setProperty=()=>{};node.focus=()=>{};
+  node.querySelectorAll=tag=>descendants(node).filter(child=>child.tagName===tag.toUpperCase());
+  Object.defineProperty(node,'options',{get:()=>node.children});
+  return node;
+ }
+ const lookup=selector=>{if(!nodes.has(selector))nodes.set(selector,element());return nodes.get(selector);};
+ const document={querySelector:lookup,querySelectorAll:()=>[],createElement:element,createElementNS:(_ns,tag)=>element(tag),createTextNode:text=>element('text',text),addEventListener(){},body:element('body'),documentElement:element('html')};
+ return {nodes,lookup,element,document};
+}
+function descendants(element){return element.children.flatMap(child=>child instanceof Element?[child,...descendants(child)]:[]);}
+const downloadId='11111111-1111-4111-8111-111111111111';
+const imageId='22222222-2222-4222-8222-222222222222';
+function downloadFixtures(origin){return [
+ {id:downloadId,name:'mod.zip',kind:'file',url:origin+'/files/'+downloadId,size:10,mime:'application/zip'},
+ {id:imageId,name:'preview.png',kind:'image',url:origin+'/files/'+imageId,size:20,mime:'image/png'},
+ {name:'external.zip',kind:'file',url:'https://downloads.example/files/'+downloadId,size:30,mime:'application/zip'},
+ {name:'other.zip',kind:'file',url:origin+'/other/file.zip',size:40,mime:'application/zip'},
+];}
+
+test('studio preview downloads same-origin managed files without opening an extra tab; images and external links remain separate',async()=>{
+ const dom=rendererDOM(),fields=new Map(),assets=downloadFixtures('https://studio.example');
+ const getField=name=>{if(!fields.has(name))fields.set(name,dom.element('input'));return fields.get(name);};
+ for(const name of ['title','subtitle','category','version','banner','description','extra','type','download','role','footer','before','after','buttonLabel','color','published','featured'])getField(name);
+ getField('color').value='#b4a1ed';getField('type').value='mod';
+ const form=dom.lookup('#editor');form.elements={namedItem:getField};form.reset=()=>{};
+ dom.document.documentElement.dataset.runtime='live';
+ const context={...dom,document:dom.document,URL,Response,JSON,Error,Object,Array,String,structuredClone,
+  location:{origin:'https://studio.example'},matchMedia:()=>({matches:false,addEventListener(){}}),addEventListener(){},
+  FormData:class{*[Symbol.iterator](){for(const [name,field]of fields)yield [name,field.value];}},
+  fetch:async()=>json([]),ModStudioUploads:{snapshot:()=>({attachments:assets}),setDraft(){}},confirm:()=>true};
+ context.window=context;vm.createContext(context);vm.runInContext(studioSource,context);await tick();
+ const links=descendants(dom.lookup('#preview')).filter(node=>node.tagName==='A');
+ assert.equal(links.length,4);
+ assert.equal(links[0].download,'mod.zip');assert.notEqual(links[0].target,'_blank');
+ for(const link of links.slice(1)){assert.equal(link.target,'_blank');assert.equal(link.rel,'noopener noreferrer');assert.equal(link.download,undefined);}
+});
+
+test('public downloads avoid blank tabs only for trusted managed binary links, including cross-origin Pages links',async()=>{
+ const origin='https://modstudio-discord.onrender.com',dom=rendererDOM(),assets=downloadFixtures(origin);
+ dom.lookup('#sort').value='featured';dom.document.documentElement.dataset.runtime='preview';
+ const context={document:dom.document,URL,URLSearchParams,Response,AbortController,setTimeout,clearTimeout,Date,JSON,Error,Object,Array,String,Number,Math,Set,
+  location:new URL('https://tysoncca.github.io/modstudio/?mod=qa'),navigator:{},history:{},
+  matchMedia:query=>({matches:query.includes('reduced-motion'),addEventListener(){}}),addEventListener(){},
+  Option:function(text,value){const option=dom.element('option',text);option.value=value;return option;},
+  fetch:async url=>json({mods:String(url).includes('/api/catalog')?[{id:'qa',title:'QA release',type:'mod',published:true,download:assets[0].url,attachments:assets}]:[]})};
+ context.window=context;vm.createContext(context);vm.runInContext(publicSource,context);
+ await until(()=>descendants(dom.lookup('#catalog-grid')).some(node=>node.className?.includes('file-download')));
+ const links=descendants(dom.lookup('#catalog-grid')).filter(node=>node.className?.includes('file-download'));
+ assert.equal(links.length,4);assert.notEqual(links[0].target,'_blank');
+ // A cross-origin anchor relies on the server's Content-Disposition instead of a browser-only download attribute.
+ assert.equal(links[0].download,undefined);
+ for(const link of links.slice(1)){assert.equal(link.target,'_blank');assert.equal(link.rel,'noopener noreferrer');}
+});

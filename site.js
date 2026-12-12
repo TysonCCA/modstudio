@@ -298,9 +298,16 @@
       info.append(node('strong', file.name), node('span', [file.primary ? 'Hauptdatei' : '', type, formatBytes(file.size)].filter(Boolean).join(' · ')));
       const action = link(file.primary ? (mod.buttonLabel || 'Herunterladen') : 'Herunterladen', file.url, file.primary ? 'btn primary file-download' : 'btn file-download');
       action.setAttribute('aria-label', file.name + ' herunterladen');
-      action.target = '_blank';
-      action.rel = 'noopener noreferrer';
-      if (new URL(file.url).origin === location.origin) action.download = file.name;
+      const destination = new URL(file.url);
+      const managedFile = destination.origin === backendOrigin &&
+        /^\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(destination.pathname) && file.kind !== 'image';
+      if (managedFile) {
+        // Cross-origin downloads use the backend's attachment disposition; no empty tab is needed.
+        if (destination.origin === location.origin) action.download = file.name;
+      } else {
+        action.target = '_blank';
+        action.rel = 'noopener noreferrer';
+      }
       action.append(icon('arrow-up'));
       row.append(badge, info, action);
       list.append(row);

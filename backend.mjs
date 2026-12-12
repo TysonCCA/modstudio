@@ -4,7 +4,7 @@ import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createNeonRepository} from './repository.mjs';
-import {createS3Storage, hasStorageConfig} from './object-storage.mjs';
+import {createS3Storage, hasStorageConfig, disposition} from './object-storage.mjs';
 import {createDiscordBot} from './discord-bot.mjs';
 import {MAX_ASSET_BYTES, MAX_ATTACHMENTS, IMAGE_TYPES, UUID, uploadRecord, validatePrefix, assetView, normalizeItem, normalizeSettings, publicItem, referencedAssetIds} from './workspace.mjs';
 
@@ -266,6 +266,8 @@ export function createApp({env = process.env, clock = Date.now, discordFetch = g
         const id=path.slice('/files/'.length);if(!UUID.test(id))return reply(req,res,404,{error:'Datei nicht gefunden.'});
         const repo=await repository(),asset=await repo.getAsset(id);
         if(!asset||asset.status!=='ready'||(!currentSession(req)&&!await repo.isAssetPublic(id)))return reply(req,res,404,{error:'Datei nicht gefunden.'});
+        // HEAD metadata is served here: a GET-presigned URL cannot authorize a HEAD request.
+        if(req.method==='HEAD')return reply(req,res,200,'',asset.mime,{'Content-Length':String(asset.size),'Content-Disposition':disposition(asset)});
         let destination;try{destination=await (await storage()).signDownload(asset);}catch(error){if(error.status)throw error;fail('Die Datei kann gerade nicht geladen werden.',503);}
         return reply(req,res,302,'','text/plain; charset=utf-8',{Location:destination});
       }
