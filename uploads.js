@@ -5,6 +5,7 @@
   const targets = ['banner', 'before', 'after', 'download'];
   const imageTypes = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif'};
   let config = {enabled: false, maxBytes: 0, maxAttachments: 20, imageTypes: Object.values(imageTypes)};
+  let configRequest = null;
   let assets = [];
   let attachments = [];
   let associations = {};
@@ -20,7 +21,8 @@
     const n = Math.max(0, Number(value) || 0);
     if (n < 1024) return n + ' B';
     if (n < 1024 ** 2) return (n / 1024).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' KiB';
-    return (n / 1024 ** 2).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' MiB';
+    if (n < 1024 ** 3) return (n / 1024 ** 2).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' MiB';
+    return (n / 1024 ** 3).toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' GiB';
   };
   const isImage = asset => asset?.kind === 'image' || config.imageTypes.includes(asset?.mime);
   const findAsset = id => assets.find(asset => asset.id === id);
@@ -28,6 +30,7 @@
   const active = job => ['queued', 'preparing', 'uploading', 'verifying'].includes(job.state);
   const pendingForDraft = () => jobs.some(job => job.epoch === epoch && active(job));
   const assetUrl = asset => url(asset?.url);
+  const permanentValidation = error => [400, 404, 413, 415, 422].includes(error?.status);
   const button = (text, onClick, className = '') => {
     const b = el('button', text, className);
     b.type = 'button';
@@ -35,11 +38,21 @@
     return b;
   };
   async function json(path, body, signal) {
-    const response = await fetch(path, {method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? undefined : {'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body), signal});
+    const response = await fetch(path, {method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? undefined : {'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal});
     let data;
     try { data = await response.json(); } catch { throw Error('Die Server-Antwort konnte nicht gelesen werden.'); }
-    if (!response.ok) throw Error(data.error || 'Der Server konnte die Datei nicht verarbeiten.');
+    if (!response.ok) { const error=Error(data.error || 'Der Server konnte die Datei nicht verarbeiten.');error.status=response.status;throw error; }
     return data;
+  }
+  async function refreshConfig() {
+    if (!isLive) return config;
+    if (configRequest) return configRequest;
+    configRequest = json('/api/uploads/config').then(data => {
+      config = {...config, ...data};
+      updateConfigUI();
+      return config;
+    });
+    try { return await configRequest; } finally { configRequest = null; }
   }
   function updateConfigUI() {
     $('#chooseFiles').disabled = !config.enabled;
@@ -130,9 +143,27 @@
       if (isImage(asset) && asset.status === 'ready') { const img = el('img'); img.src = asset.url; img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; row.append(img); }
       else row.append(el('span', String(asset.name).split('.').pop().slice(0,5).toUpperCase(), 'file-badge'));
       const text = el('div', '', 'attachment-info');
-      text.append(el('strong', asset.name), el('small', bytes(asset.size) + (asset.status !== 'ready' ? ' · Unvollständiger Upload' : '')));
+      text.append(el('strong', asset.name), el('small', bytes(asset.size) + (asset.status !== 'ready' ? ' · Abschluss offen' : '')));
       const controls = el('div', '', 'attachment-actions');
       if (asset.status === 'ready') controls.append(button('Verwenden', () => { try { setTarget(asset, libraryTarget); say('Datei dem Release zugeordnet. Speichere deinen Entwurf, um die Zuordnung zu übernehmen.'); } catch (error) { say(errorMessage(error), 'error'); } }));
+      else {
+        const finish = button('Upload abschließen', () => task(finish, async () => {
+          try {
+            const completed = await json('/api/uploads/complete', {id:asset.id});
+            const ready = confirmedAsset(completed);
+            rememberAsset(ready);
+            for (const job of jobs.filter(job=>job.assetId===asset.id)) {
+              job.assetId=null;job.transferred=false;job.file=null;job.state='done';job.label='Gespeichert · in der Bibliothek verfügbar';
+            }
+            renderLibrary();renderQueue();
+            say('Die Datei wurde bestätigt. Du kannst sie jetzt über „Verwenden“ zuordnen.');
+          } catch (error) {
+            if (permanentValidation(error)) { await removePending({assetId:asset.id});renderLibrary(); }
+            throw error;
+          }
+        }));
+        controls.append(finish);
+      }
       const remove = button('Löschen', () => task(remove, async () => {
         if (!confirm('„' + asset.name + '“ dauerhaft aus dem Dateispeicher löschen? Verwendete Dateien können nicht gelöscht werden.')) return;
         await json('/api/uploads/delete', {id: asset.id});
@@ -161,7 +192,7 @@
       details.append(el('strong', job.name), el('small', job.label));
       top.append(details);
       if (active(job)) top.append(button('Abbrechen', () => cancelJob(job), 'text-button'));
-      else if (job.state === 'error' && job.file) top.append(button('Erneut versuchen', () => retryJob(job), 'text-button'));
+      else if (job.state === 'error' && (job.file || (job.transferred && job.assetId))) top.append(button(job.transferred ? 'Upload abschließen' : 'Erneut versuchen', () => retryJob(job), 'text-button'));
       else top.append(button('×', () => { const index=jobs.indexOf(job); if(index>=0)jobs.splice(index,1); renderQueue(); }, 'text-button'));
       row.append(top);
       if (active(job)) {
@@ -181,14 +212,65 @@
     job.file = null;
     renderQueue();
   }
-  function retryJob(job) {
-    if (!config.enabled) { say('Der Dateispeicher ist noch nicht verfügbar.', 'error'); return; }
-    job.state = 'queued'; job.label = 'Wartet auf Upload'; job.loaded = 0; job.canceled = false; job.assetId = null; job.controller = null;
-    renderQueue(); pump();
+  async function retryJob(job) {
+    if (active(job)) return;
+    if (job.transferred && job.assetId) {
+      job.canceled=false;job.controller=new AbortController();
+      try { await finishJob(job); } catch (error) { await uploadError(job,error); }
+      return;
+    }
+    if (!job.file) return;
+    job.state = 'preparing'; job.label = 'Aktuelles Dateilimit wird geprüft …'; job.canceled = false; job.controller = null;
+    renderQueue();
+    try {
+      await refreshConfig();
+      if (job.canceled) return;
+      if (!config.enabled) throw Error('Der Dateispeicher ist noch nicht verfügbar.');
+      if (job.file.size > config.maxBytes) throw Error('Zu groß: ' + bytes(job.file.size) + ' · Limit ' + bytes(config.maxBytes));
+      if (['attachments','download'].includes(job.target) && job.epoch === epoch && attachments.length + jobs.filter(other => other !== job && other.epoch === epoch && active(other) && ['attachments','download'].includes(other.target)).length >= config.maxAttachments) throw Error('Maximal ' + config.maxAttachments + ' Anhänge pro Release.');
+      job.state = 'queued'; job.label = 'Wartet auf Upload'; job.loaded = 0; job.assetId = null;
+      renderQueue(); pump();
+    } catch (error) {
+      if (job.canceled) return;
+      job.state = 'error'; job.label = errorMessage(error); renderQueue();
+    }
   }
   async function removePending(job) {
     if (!job.assetId) return;
-    try { await json('/api/uploads/delete', {id: job.assetId}); } catch { /* A verified or otherwise referenced file stays manageable in the library. */ }
+    try { await json('/api/uploads/delete', {id: job.assetId});assets=assets.filter(asset=>asset.id!==job.assetId); } catch { /* A verified or otherwise referenced file stays manageable in the library. */ }
+  }
+  function confirmedAsset(completed) {
+    const asset=completed?.asset;
+    if (!asset || asset.status !== 'ready' || !assetUrl(asset)) throw Error('Die Datei wurde noch nicht erfolgreich bestätigt. Bitte den Abschluss erneut versuchen.');
+    return asset;
+  }
+  function rememberAsset(asset) {
+    assets=[asset,...assets.filter(existing=>existing.id!==asset.id)];
+  }
+  async function finishJob(job) {
+    job.state='verifying';job.label='Übertragen · wird jetzt geprüft und gespeichert …';renderQueue();
+    const completed=await json('/api/uploads/complete',{id:job.assetId},job.controller.signal);
+    if (job.canceled) throw new DOMException('Upload abgebrochen.','AbortError');
+    const asset=confirmedAsset(completed);
+    rememberAsset(asset);job.assetId=null;job.transferred=false;
+    if (job.epoch===epoch) {
+      try { setTarget(asset,job.target);job.label='Hochgeladen & zugeordnet · '+bytes(asset.size); }
+      catch (error) { job.label='Hochgeladen · in Bibliothek gespeichert. '+errorMessage(error); }
+    } else job.label='Hochgeladen · in der Bibliothek verfügbar';
+    job.state='done';job.file=null;renderLibrary();renderQueue();
+  }
+  async function uploadError(job,error) {
+    const canceled=job.canceled||error.name==='AbortError';
+    const recoverable=!canceled&&job.transferred&&job.assetId&&!permanentValidation(error);
+    job.state=canceled?'canceled':'error';
+    job.label=canceled?'Abgebrochen':recoverable?'Übertragung abgeschlossen, Bestätigung offen. '+errorMessage(error)+' Hier erneut abschließen oder nach erneuter Anmeldung „Upload abschließen“ in der Bibliothek wählen.':errorMessage(error);
+    if (recoverable) {
+      if (job.pendingAsset) rememberAsset(job.pendingAsset);
+    } else {
+      await removePending(job);job.assetId=null;job.transferred=false;
+    }
+    if (canceled) job.file=null;
+    renderLibrary();renderQueue();
   }
   function putFile(job, spec) {
     return new Promise((resolve, reject) => {
@@ -207,8 +289,10 @@
       xhr.onload = () => { cleanup(); if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(Error('Dateiübertragung fehlgeschlagen (Status ' + xhr.status + '). Bitte erneut versuchen.')); };
       xhr.onerror = () => { cleanup(); reject(Error('Verbindung zum Dateispeicher unterbrochen. Bitte erneut versuchen.')); };
       xhr.onabort = () => { cleanup(); reject(new DOMException('Upload abgebrochen.', 'AbortError')); };
-      xhr.ontimeout = () => { cleanup(); reject(Error('Die Übertragung hat zu lange gedauert. Bitte erneut versuchen.')); };
-      xhr.timeout = 20 * 60 * 1000;
+      xhr.ontimeout = () => { cleanup(); reject(Error('Die Datei konnte innerhalb von 2 Stunden nicht übertragen werden. Prüfe deine Verbindung und starte den Upload erneut.')); };
+      // Large archives upload directly from File without buffering their contents in JavaScript.
+      // Match the signed PUT validity so slow transfers are not cut off after twenty minutes.
+      xhr.timeout = 2 * 60 * 60 * 1000;
       job.controller.signal.addEventListener('abort', cancel, {once:true});
       if (job.controller.signal.aborted) { cancel(); return; }
       xhr.send(job.file);
@@ -223,32 +307,18 @@
       const kind = config.imageTypes.includes(mime) ? 'image' : 'file';
       const prepared = await json('/api/uploads/init', {name:job.name,size:job.file.size,mime,kind}, job.controller.signal);
       job.assetId = prepared.asset.id;
+      job.pendingAsset = prepared.asset;
       if (job.canceled) throw new DOMException('Upload abgebrochen.', 'AbortError');
       if (prepared.maxBytes && job.file.size > prepared.maxBytes) throw Error('Diese Datei überschreitet das aktuelle Limit von ' + bytes(prepared.maxBytes) + '.');
       const uploadUrl = new URL(prepared.upload.url);
       if (uploadUrl.protocol !== 'https:') throw Error('Der Dateispeicher hat keine gültige Upload-Adresse geliefert.');
       job.state = 'uploading'; job.label = 'Datei wird übertragen …'; renderQueue();
       await putFile(job, prepared.upload);
+      job.transferred = true;
       if (job.canceled) throw new DOMException('Upload abgebrochen.', 'AbortError');
-      job.state = 'verifying'; job.label = 'Übertragen · wird jetzt geprüft und gespeichert …'; renderQueue();
-      const completed = await json('/api/uploads/complete', {id:job.assetId}, job.controller.signal);
-      if (job.canceled) throw new DOMException('Upload abgebrochen.', 'AbortError');
-      const asset = completed.asset;
-      if (!asset || asset.status !== 'ready' || !assetUrl(asset)) throw Error('Die Datei wurde noch nicht erfolgreich bestätigt. Bitte erneut versuchen.');
-      assets = [asset, ...assets.filter(a => a.id !== asset.id)];
-      job.assetId = null;
-      if (job.epoch === epoch) {
-        try { setTarget(asset, job.target); job.label = 'Hochgeladen & zugeordnet · ' + bytes(asset.size); }
-        catch (error) { job.label = 'Hochgeladen · in Bibliothek gespeichert. ' + errorMessage(error); }
-      } else { job.label = 'Hochgeladen · in der Bibliothek verfügbar'; }
-      job.state = 'done'; job.file = null;
-      renderLibrary(); renderQueue();
+      await finishJob(job);
     } catch (error) {
-      const canceled = job.canceled || error.name === 'AbortError';
-      job.state = canceled ? 'canceled' : 'error'; job.label = canceled ? 'Abgebrochen' : errorMessage(error);
-      await removePending(job);
-      if (canceled) job.file = null;
-      renderQueue();
+      await uploadError(job,error);
     }
   }
   function pump() {
@@ -260,12 +330,19 @@
       upload(next).finally(() => { running--; pump(); });
     }
   }
-  function enqueue(files, target = 'attachments') {
+  async function enqueue(files, target = 'attachments') {
+    const selectionEpoch = epoch;
+    let configError = null;
+    // A tab can outlive a deployment. Refresh only when the cached limit would reject a selection.
+    if (isLive && (!config.enabled || files.some(file => file.size > config.maxBytes))) {
+      try { await refreshConfig(); } catch (error) { configError = error; }
+    }
     if (!config.enabled) { say(isLive ? 'Der Dateispeicher ist noch nicht verfügbar.' : 'Öffne den Creator-Login, um echte Dateien hochzuladen.', 'error'); return; }
     for (const file of files) {
-      const job = {id:crypto.randomUUID(),file,name:file.name,total:file.size,loaded:0,state:'queued',label:'Wartet auf Upload',target,epoch,canceled:false,controller:null,assetId:null};
+      const job = {id:crypto.randomUUID(),file,name:file.name,total:file.size,loaded:0,state:'queued',label:'Wartet auf Upload',target,epoch:selectionEpoch,canceled:false,controller:null,assetId:null};
       if (!file.size) { job.state='error';job.label='Die Datei ist leer.';job.file=null; }
-      else if (file.size>config.maxBytes) { job.state='error';job.label='Zu groß: '+bytes(file.size)+' · Limit '+bytes(config.maxBytes);job.file=null; }
+      else if (configError && file.size>config.maxBytes) { job.state='error';job.label='Das aktuelle Dateilimit konnte nicht geladen werden. Bitte erneut versuchen.'; }
+      else if (file.size>config.maxBytes) { job.state='error';job.label='Zu groß: '+bytes(file.size)+' · Limit '+bytes(config.maxBytes); }
       else if (['banner','before','after'].includes(target) && !imageTypes[file.name.split('.').pop().toLowerCase()] && !config.imageTypes.includes(file.type)) { job.state='error';job.label='Für dieses Bild bitte PNG, JPG, WebP oder GIF auswählen.';job.file=null; }
       else if (['attachments','download'].includes(target) && attachments.length+jobs.filter(j=>j.epoch===epoch&&active(j)&&['attachments','download'].includes(j.target)).length>=config.maxAttachments) {job.state='error';job.label='Maximal '+config.maxAttachments+' Anhänge pro Release.';job.file=null;}
       jobs.push(job);
@@ -314,5 +391,5 @@
     refresh: reloadAssets,
   });
   updateConfigUI();renderLibrary();
-  if(isLive) json('/api/uploads/config').then(data=>{config={...config,...data};updateConfigUI();return reloadAssets();}).catch(error=>{updateConfigUI();$('#uploadLimit').textContent=errorMessage(error);});
+  if(isLive) refreshConfig().then(reloadAssets).catch(error=>{updateConfigUI();$('#uploadLimit').textContent=errorMessage(error);});
 })();

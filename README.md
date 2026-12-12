@@ -27,16 +27,16 @@ Das Render-Backend betreibt Anmeldung, Entwürfe, Upload-Freigaben und Discord. 
 
 1. Im Creator Studio anmelden und einen Mod-Entwurf erstellen.
 2. Unter **Medien & Links** Dateien hineinziehen oder auswählen. ZIP, RAR, 7z, FiveM-Dateien und weitere Dateitypen werden als Downloads gespeichert. Archive werden weder ausgeführt noch entpackt.
-3. Bis zu **20 Anhänge pro Release**, jeweils höchstens **100 MiB**, hinzufügen. Eine Datei als Hauptdownload wählen. Für Banner und Vergleich sind PNG, JPEG, WebP und GIF zulässig.
+3. Bis zu **20 Anhänge pro Release**, standardmäßig jeweils höchstens **1 GiB (1.024 MiB)**, hinzufügen. Das Studio zeigt das vom Server konfigurierte Limit an. Eine Datei als Hauptdownload wählen. Für Banner und Vergleich sind PNG, JPEG, WebP und GIF zulässig.
 4. Warten, bis der Server den Abschluss bestätigt. Die Prozentanzeige beschreibt die tatsächliche Übertragung; 100 % Übertragung allein gilt noch nicht als erfolgreicher Upload.
 5. Entwurf speichern. Dateien können in der Mediathek gesucht und wiederverwendet werden. Verwendete Dateien lassen sich nicht versehentlich löschen.
 6. Die Katalog-Veröffentlichung aktivieren und speichern. Der Mod erscheint beim nächsten Laden/Aktualisieren auf der öffentlichen Seite. Zum Zurückziehen deaktivieren und erneut speichern.
 
-Der Browser lädt über kurzlebige signierte URLs direkt in den Objektspeicher. Das Backend kontrolliert die Größe, den Medientyp und bei Bildern sowie ZIP/RAR die Dateisignatur. Danach kopiert es die Datei unter einen endgültigen Schlüssel. Eine noch gültige Upload-URL kann damit eine bereits übernommene Datei nicht überschreiben. Diese Prüfung ist keine Virenprüfung und kein Nachweis der Funktionsfähigkeit eines FiveM-Mods.
+Der Browser lädt über signierte URLs direkt in den Objektspeicher; Upload-Freigaben gelten zwei Stunden und die Übertragung darf bis zu zwei Stunden dauern. Große Dateien laufen nicht durch den Arbeitsspeicher des Render-Backends. Das Backend kontrolliert die Größe, den Medientyp und bei Bildern sowie ZIP/RAR die ersten 32 Bytes für die Dateisignatur. Danach kopiert der Objektspeicher die Datei unter einen endgültigen Schlüssel. Eine noch gültige Upload-URL kann damit eine bereits übernommene Datei nicht überschreiben. Diese Prüfung ist keine Virenprüfung und kein Nachweis der Funktionsfähigkeit eines FiveM-Mods.
 
 Stabile Downloadlinks haben die Form `/files/<id>`. Solange eine Datei nur zu privaten Entwürfen gehört, benötigt der Abruf eine Creator-Sitzung. Eine Veröffentlichung auf der Webseite oder in Discord gibt die zugehörigen Dateien frei. Discord-Freigaben bleiben erhalten, damit bestehende Nachrichten nicht plötzlich defekte Medien bekommen. Der eigentliche Speicher bleibt privat; Downloads werden mit kurzlebigen signierten GET-URLs ausgeliefert.
 
-Bei unterbrochenen Uploads bleiben unvollständige Einträge in der Mediathek erkennbar. Dort lassen sie sich entfernen und anschließend erneut hochladen. Aktuell gibt es Abbrechen und Wiederholen, aber keinen fortgesetzten Multipart-Upload nach einem Browser-Neustart.
+Bei unterbrochenen Uploads bleiben unvollständige Einträge in der Mediathek erkennbar. Wurde eine Datei vollständig übertragen und nur die Bestätigung unterbrochen, lässt sie sich dort mit **Upload abschließen** nachträglich prüfen und speichern, auch nach einer erneuten Anmeldung. Die Aktion wiederholt nur die Abschlussprüfung, ohne die Datei erneut zu übertragen. Für eine unterbrochene Dateiübertragung selbst muss die Datei erneut ausgewählt und hochgeladen werden; fortgesetzte Multipart-Uploads nach einem Browser-Neustart sind noch nicht implementiert.
 
 Für einen brauchbaren Vorher-Nachher-Vergleich sollten beide Bilder denselben Bildausschnitt und dasselbe Seitenverhältnis zeigen. Die Illustrationen auf der Startseite sind kein Benchmark.
 
@@ -66,7 +66,7 @@ Nachrichten verwenden Discord Components V2, inklusive Medien, Textblöcken und 
 
 Der bestehende Render-Dienst verwendet den Free-Tarif. Dieser kann bei Inaktivität schlafen und neu starten. Damit ist eine durchgehend sichtbare Online-Präsenz des Bots nicht zugesichert. Für einen dauerhaft laufenden Discord-Bot ist ein entsprechend dauerhaft betriebener Dienst nötig. Externe Dienste und Netzausfälle verhindern grundsätzlich eine ehrliche 100-%-Verfügbarkeitsgarantie.
 
-Neon Free bietet laut Anbieter zum 12. Dezember 2026 unter anderem 5 GB Objektspeicher und 5 GB ausgehenden Transfer pro Projekt. Diese Kontingente sind keine unbegrenzte Download-Flatrate. Behalte die Nutzung im Provider-Dashboard im Blick. Die 100-MiB-Grenze ist die aktuelle App-Grenze.
+Neon Free bietet laut Anbieter zum 12. Dezember 2026 unter anderem 5 GB Objektspeicher pro Projekt und 5 GB ausgehenden Transfer pro Monat über alle Produkte. Diese Kontingente sind keine unbegrenzte Download-Flatrate. Behalte die Nutzung im Provider-Dashboard im Blick. Die App erlaubt standardmäßig 1 GiB pro Datei; das Gesamtbudget bleibt davon getrennt. Bei der endgültigen Übernahme existieren temporär sowohl die hochgeladene als auch die kopierte Datei. Plane entsprechend freien Speicher ein.
 
 Quellen: [Render Free](https://render.com/docs/free), [Neon Preise](https://neon.com/pricing), [Neon S3-Kompatibilität](https://neon.com/docs/storage/s3-compatibility), [Discord Berechtigungen](https://docs.discord.com/developers/topics/permissions).
 
@@ -89,6 +89,7 @@ Konfiguration ausschließlich über die Prozessumgebung bzw. das Secret-Manageme
 | `DATABASE_URL_UNPOOLED` | Direkte Verbindung für versionierte, idempotente Migrationen |
 | `AWS_ENDPOINT_URL_S3`, `AWS_REGION` | Regionaler Objektspeicher-Endpunkt |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_BUCKET` | Auf ModStudio begrenzter Speicherzugang |
+| `MAX_UPLOAD_BYTES` | Maximale Dateigröße als ganze Bytezahl; Standard `1073741824` (1 GiB). Gilt für Anzeige, Upload-Freigabe und Abschlussprüfung. |
 | `DISCORD_APPLICATION_ID`, `DISCORD_GUILD_ID`, `DISCORD_BOT_TOKEN` | ModStudio-Bot und genau ein Server |
 | `PUBLIC_ORIGIN` | HTTPS-Origin des Creator-Backends |
 | `CATALOG_ORIGIN` | Erlaubte Origin der öffentlichen Webseite |

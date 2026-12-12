@@ -1,12 +1,29 @@
 import {randomUUID} from 'node:crypto';
 
-export const MAX_ASSET_BYTES = 100 * 1024 * 1024;
+// Default policy; MAX_UPLOAD_BYTES can override it for each running application.
+export const MAX_ASSET_BYTES = 1024 * 1024 * 1024;
+// Neon single-PUT ceiling: https://neon.com/docs/storage/overview#limits
+export const MAX_SINGLE_PUT_BYTES = 5 * 1024 * 1024 * 1024;
 export const MAX_ATTACHMENTS = 20;
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const IMAGE_EXTENSIONS = {png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif'};
 const TYPES = {zip:'application/zip',rar:'application/vnd.rar','7z':'application/x-7z-compressed'};
 export function problem(message, status=400) { const error=new Error(message);error.status=status;throw error; }
+export function resolveUploadLimit(value) {
+  if(value===undefined||value===null)return MAX_ASSET_BYTES;
+  const raw=String(value).trim(),bytes=/^\d+$/.test(raw)?Number(raw):NaN;
+  if(!Number.isSafeInteger(bytes)||bytes<1||bytes>MAX_SINGLE_PUT_BYTES)throw Error(`MAX_UPLOAD_BYTES muss eine ganze Byte-Anzahl zwischen 1 und ${MAX_SINGLE_PUT_BYTES} (5 GiB) sein.`);
+  return bytes;
+}
+export function uploadLimitLabel(bytes) {
+  for(const [unit,divisor] of [['GiB',1024**3],['MiB',1024**2],['KiB',1024]])if(bytes%divisor===0)return `${bytes/divisor} ${unit}`;
+  return `${new Intl.NumberFormat('de-DE').format(bytes)} Byte`;
+}
+export function validateUploadSize(size,maxBytes=MAX_ASSET_BYTES) {
+  if(!Number.isSafeInteger(size)||size<=0)problem('Leere oder ungültige Dateien können nicht hochgeladen werden.');
+  if(size>maxBytes)problem(`Eine Datei darf höchstens ${uploadLimitLabel(maxBytes)} groß sein.`,413);
+}
 const text=(value,max=1000)=>typeof value==='string'?value.trim().slice(0,max):'';
 export function httpsURL(value) { try { const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password?url.href.slice(0,2000):''; } catch{return '';} }
 export function assetURL(origin,id) { return `${origin}/files/${id}`; }
@@ -17,10 +34,9 @@ export function safeName(value) {
   if(name.length>160){const extension=name.match(/\.[a-z0-9]{1,12}$/i)?.[0]||'';return name.slice(0,160-extension.length)+extension;}
   return name;
 }
-export function uploadRecord(input, origin, now=Date.now()) {
+export function uploadRecord(input, origin, now=Date.now(), maxBytes=MAX_ASSET_BYTES) {
   const name=safeName(input.name),size=Number(input.size),extension=name.split('.').at(-1).toLowerCase();
-  if(!Number.isSafeInteger(size)||size<=0)problem('Leere oder ungültige Dateien können nicht hochgeladen werden.');
-  if(size>MAX_ASSET_BYTES)problem('Eine Datei darf höchstens 100 MiB groß sein.',413);
+  validateUploadSize(size,maxBytes);
   const imageMime=IMAGE_EXTENSIONS[extension];
   if(input.kind==='image'&&!imageMime)problem('Für Bilder sind PNG, JPEG, WebP und GIF erlaubt.',415);
   const kind=imageMime?'image':'file';

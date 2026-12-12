@@ -50,18 +50,20 @@ class Element {
  click(){this.onclick?.({currentTarget:this});}
  scrollIntoView(){}
 }
-function uploadContext({limit=100,completeStatus=200}={}){
+function uploadContext({limit=100,completeStatus=200,restoredPending=false}={}){
  const nodes=new Map(),fields=new Map(),calls=[],puts=[];
+ let currentLimit=limit;
+ let currentCompleteStatus=completeStatus;
  const node=selector=>{if(!nodes.has(selector))nodes.set(selector,new Element());return nodes.get(selector);};
  let completeResolve;
  const completed=new Promise(resolve=>completeResolve=resolve);
  const asset={id:'11111111-1111-4111-8111-111111111111',name:'mod.zip',size:10,mime:'application/zip',url:'https://studio.example/files/11111111-1111-4111-8111-111111111111',kind:'file',status:'ready'};
  const fetch=async(path,options={})=>{
   calls.push({path,options});
-  if(path==='/api/uploads/config')return json({enabled:true,maxBytes:limit,maxAttachments:20,imageTypes:['image/png','image/jpeg','image/webp','image/gif']});
-  if(path==='/api/assets')return json([]);
-  if(path==='/api/uploads/init')return json({asset:{...asset,status:'pending'},upload:{url:'https://objects.example/presigned',method:'PUT',headers:{'Content-Type':'application/zip'}},maxBytes:limit},201);
-  if(path==='/api/uploads/complete'){await completed;return completeStatus===200?json({asset}):json({error:'File signature rejected'},completeStatus);}
+  if(path==='/api/uploads/config')return json({enabled:true,maxBytes:currentLimit,maxAttachments:20,imageTypes:['image/png','image/jpeg','image/webp','image/gif']});
+  if(path==='/api/assets')return json(restoredPending?[{...asset,status:'pending'}]:[]);
+  if(path==='/api/uploads/init'){const input=JSON.parse(options.body);Object.assign(asset,{name:input.name,size:input.size,mime:input.mime});return json({asset:{...asset,status:'pending'},upload:{url:'https://objects.example/presigned',method:'PUT',headers:{'Content-Type':asset.mime},expiresAt:Date.now()+2*60*60*1000},maxBytes:currentLimit},201);}
+  if(path==='/api/uploads/complete'){await completed;if(currentCompleteStatus==='network')throw new TypeError('Network interrupted');return currentCompleteStatus===200?json({asset}):json({error:currentCompleteStatus===415?'File signature rejected':'Completion temporarily unavailable'},currentCompleteStatus);}
   if(path==='/api/uploads/delete')return json({ok:true});
   throw Error('Unexpected mocked route '+path);
  };
@@ -76,7 +78,7 @@ function uploadContext({limit=100,completeStatus=200}={}){
  }
  const context={URL,Response,JSON,Date,Error,Number,Object,Array,Promise,Math,AbortController,DOMException,XMLHttpRequest:XHR,crypto:webcrypto,structuredClone,isLive:true,fetch,document:{querySelector:node,querySelectorAll:()=>[]},$:node,el:(tag,text='',cls='')=>{const e=new Element(tag,text);e.className=cls;return e;},field:key=>{if(!fields.has(key))fields.set(key,new Element('input'));return fields.get(key);},url:value=>{try{const u=new URL(value);return u.protocol==='https:'?u.href:'';}catch{return '';}},markDirty(){},preview(){},say(){},task:async(b,fn)=>fn(),confirm:()=>true,matchMedia:()=>({matches:false})};
  context.window=context;vm.createContext(context);vm.runInContext(uploadSource,context);
- return {context,nodes,calls,puts,asset,complete:()=>completeResolve(),async ready(){await until(()=>calls.some(c=>c.path==='/api/assets'));await tick();},pick(size=10){const picker=node('#uploadPicker');picker.files=[{name:'mod.zip',size,type:'application/zip'}];picker.onchange();}};
+ return {context,nodes,calls,puts,asset,setLimit(value){currentLimit=value;},setCompleteStatus(value){currentCompleteStatus=value;},complete:()=>completeResolve(),async ready(){await until(()=>calls.some(c=>c.path==='/api/assets'));await tick();},pick(size=10,name='mod.zip'){const picker=node('#uploadPicker');picker.files=[{name,size,type:name.endsWith('.rar')?'application/vnd.rar':'application/zip'}];picker.onchange();}};
 }
 
 test('upload does not mark a file ready at 100% transfer; server verification must finish',async()=>{
@@ -115,6 +117,99 @@ test('canceling an active upload never attaches it and prevents the verification
  harness.context.ModStudioUploads.cancelAll();await tick();await tick();
  assert.equal(harness.context.ModStudioUploads.hasActiveUploads(),false);assert.equal(harness.context.ModStudioUploads.snapshot().attachments.length,0);
  assert.equal(harness.calls.some(c=>c.path==='/api/uploads/complete'),false);
+});
+
+const GiB=1024**3,MiB=1024**2;
+const visibleText=node=>[node.textContent,...descendants(node).map(child=>child.textContent)].join(' ');
+
+test('a 228.3 MiB RAR starts under the 1 GiB server limit and stays unready until verified',async()=>{
+ const size=Math.round(228.3*MiB),harness=uploadContext({limit:GiB});await harness.ready();
+ assert.match(harness.nodes.get('#uploadLimit').textContent,/Bis 1 GiB pro Datei/);
+ assert.doesNotMatch(harness.nodes.get('#uploadLimit').textContent,/1024 MiB/);
+ harness.pick(size,'mods.rar');await until(()=>harness.puts[0]?.file);
+ const xhr=harness.puts[0],init=harness.calls.find(call=>call.path==='/api/uploads/init');
+ assert.equal(JSON.parse(init.options.body).size,size);assert.equal(xhr.file.size,size);assert.equal(xhr.file.name,'mods.rar');
+ assert.equal(xhr.timeout,2*60*60*1000);assert.equal(xhr.headers['Content-Type'],'application/vnd.rar');
+ xhr.progress(size,size);assert.match(visibleText(harness.nodes.get('#uploadQueue')),/228,3 MiB/);
+ xhr.finish();await until(()=>harness.calls.some(call=>call.path==='/api/uploads/complete'));
+ assert.equal(harness.context.ModStudioUploads.snapshot().attachments.length,0);
+ harness.complete();await until(()=>!harness.context.ModStudioUploads.hasActiveUploads());
+ assert.equal(harness.context.ModStudioUploads.snapshot().attachments[0].size,size);
+});
+
+test('a file above the effective 1 GiB limit stays blocked before signing or sending bytes',async()=>{
+ const harness=uploadContext({limit:GiB});await harness.ready();harness.pick(GiB+1,'mods.rar');await tick();
+ assert.equal(harness.calls.some(call=>call.path==='/api/uploads/init'),false);assert.equal(harness.puts.length,0);
+ assert.match(visibleText(harness.nodes.get('#uploadQueue')),/Limit 1 GiB/);
+});
+
+test('an already-open tab refreshes a stale 100 MiB limit before rejecting the selected archive',async()=>{
+ const harness=uploadContext({limit:100*MiB});await harness.ready();harness.setLimit(GiB);
+ harness.pick(Math.round(228.3*MiB),'mods.rar');await until(()=>harness.puts[0]?.file);
+ assert.equal(harness.calls.filter(call=>call.path==='/api/uploads/config').length,2);
+ assert.match(harness.nodes.get('#uploadLimit').textContent,/1 GiB/);
+ harness.context.ModStudioUploads.cancelAll();await tick();
+});
+
+test('an oversized rejected File can be retried after the server limit changes without being selected again',async()=>{
+ const size=Math.round(228.3*MiB),harness=uploadContext({limit:100*MiB});await harness.ready();harness.pick(size,'mods.rar');await tick();
+ assert.equal(harness.puts.length,0);
+ const retry=descendants(harness.nodes.get('#uploadQueue')).find(node=>node.tagName==='BUTTON'&&node.textContent==='Erneut versuchen');
+ assert.ok(retry,'The rejected File must be retained for an explicit retry.');
+ harness.setLimit(GiB);await retry.onclick();await until(()=>harness.puts[0]?.file);
+ assert.equal(harness.puts[0].file.name,'mods.rar');assert.equal(harness.puts[0].file.size,size);
+ assert.equal(harness.calls.filter(call=>call.path==='/api/uploads/config').length,3);
+ harness.context.ModStudioUploads.cancelAll();await tick();
+});
+
+test('a timed-out large transfer reports failure, cleans pending state, and never starts verification',async()=>{
+ const harness=uploadContext({limit:GiB});await harness.ready();harness.pick(GiB,'large.zip');await until(()=>harness.puts[0]?.file);
+ harness.puts[0].ontimeout();await until(()=>!harness.context.ModStudioUploads.hasActiveUploads());
+ assert.match(visibleText(harness.nodes.get('#uploadQueue')),/innerhalb von 2 Stunden/);
+ assert.equal(harness.context.ModStudioUploads.snapshot().attachments.length,0);
+ assert.equal(harness.calls.some(call=>call.path==='/api/uploads/complete'),false);
+ assert.equal(harness.calls.some(call=>call.path==='/api/uploads/delete'),true);
+});
+
+test('a completed PUT survives a 503 and retries verification without another signature or transfer',async()=>{
+ const harness=uploadContext({limit:GiB,completeStatus:503});await harness.ready();harness.pick(Math.round(228.3*MiB),'mods.rar');await until(()=>harness.puts[0]?.file);
+ harness.puts[0].finish();harness.complete();await until(()=>!harness.context.ModStudioUploads.hasActiveUploads());
+ assert.equal(harness.context.ModStudioUploads.snapshot().attachments.length,0);
+ assert.equal(harness.calls.some(call=>call.path==='/api/uploads/delete'),false);
+ assert.match(visibleText(harness.nodes.get('#uploadQueue')),/Bestätigung offen/);
+ const finish=descendants(harness.nodes.get('#uploadQueue')).find(node=>node.tagName==='BUTTON'&&node.textContent==='Upload abschließen');assert.ok(finish);
+ harness.setCompleteStatus(200);await finish.onclick();
+ assert.equal(harness.puts.length,1);assert.equal(harness.calls.filter(call=>call.path==='/api/uploads/init').length,1);
+ assert.equal(harness.calls.filter(call=>call.path==='/api/uploads/complete').length,2);
+ assert.equal(harness.context.ModStudioUploads.snapshot().attachments.length,1);
+});
+
+test('a fresh authenticated page can finalize a pending library asset without the original File',async()=>{
+ const harness=uploadContext({restoredPending:true});await harness.ready();
+ const finish=descendants(harness.nodes.get('#assetLibrary')).find(node=>node.tagName==='BUTTON'&&node.textContent==='Upload abschließen');assert.ok(finish);
+ harness.complete();await finish.onclick();
+ assert.equal(harness.puts.length,0);assert.equal(harness.calls.some(call=>call.path==='/api/uploads/init'),false);
+ assert.equal(harness.context.ModStudioUploads.snapshot().attachments.length,0,'Recovery must wait for an explicit new draft association.');
+ const use=descendants(harness.nodes.get('#assetLibrary')).find(node=>node.tagName==='BUTTON'&&node.textContent==='Verwenden');assert.ok(use);use.onclick();
+ assert.equal(harness.context.ModStudioUploads.snapshot().attachments.length,1);
+});
+
+test('auth expiry or a network failure during verification preserves the transferred pending object',async()=>{
+ for(const completeStatus of [401,'network']){
+  const harness=uploadContext({completeStatus});await harness.ready();harness.pick();await until(()=>harness.puts[0]?.file);
+  harness.puts[0].finish();harness.complete();await until(()=>!harness.context.ModStudioUploads.hasActiveUploads());
+  assert.equal(harness.calls.some(call=>call.path==='/api/uploads/delete'),false,String(completeStatus));
+  assert.equal(harness.context.ModStudioUploads.snapshot().attachments.length,0);
+  assert.ok(descendants(harness.nodes.get('#assetLibrary')).some(node=>node.tagName==='BUTTON'&&node.textContent==='Upload abschließen'));
+ }
+});
+
+test('intentional cancellation during verification still cleans the transferred pending object',async()=>{
+ const harness=uploadContext();await harness.ready();harness.pick();await until(()=>harness.puts[0]?.file);
+ harness.puts[0].finish();await until(()=>harness.calls.some(call=>call.path==='/api/uploads/complete'));
+ harness.context.ModStudioUploads.cancelAll();harness.complete();await tick();await tick();
+ assert.equal(harness.calls.some(call=>call.path==='/api/uploads/delete'),true);
+ assert.equal(harness.context.ModStudioUploads.snapshot().attachments.length,0);
 });
 
 const studioSource=await readFile(new URL('../studio.js',import.meta.url),'utf8');

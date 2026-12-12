@@ -3,21 +3,23 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createApp} from '../backend.mjs';
 import {createMemoryRepository} from '../repository.mjs';
-import {MAX_ASSET_BYTES} from '../workspace.mjs';
+import {MAX_ASSET_BYTES, MAX_SINGLE_PUT_BYTES, resolveUploadLimit} from '../workspace.mjs';
 import {disposition} from '../object-storage.mjs';
 
 const origin='https://studio.example';
 const env={ADMIN_USER:'creator',ADMIN_PASSWORD:'synthetic-storage-test-passphrase',PUBLIC_ORIGIN:origin,CATALOG_ORIGIN:'https://tysoncca.github.io',DISCORD_APPLICATION_ID:'1581314690166947002',DISCORD_GUILD_ID:'1580091665119580000',DISCORD_BOT_TOKEN:'synthetic-token-for-local-stub-transport'};
 const zip=Buffer.from([80,75,3,4,0,0,0,0,0,0,0,0]);
 const png=Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]);
+const rar=Buffer.from([82,97,114,33,26,7,1,0,0,0]);
 function memoryStorage(){
  const objects=new Map(),pending=new Map();let promotions=0;
  return {objects,pending,get promotions(){return promotions;},
   async signUpload(asset){pending.set(asset.id,structuredClone(asset));return {url:'https://storage.example/'+encodeURIComponent(asset.uploadKey),method:'PUT',headers:{'Content-Type':asset.mime},expiresAt:Date.now()+600000};},
-  put(id,bytes,mime){const asset=pending.get(id);objects.set(asset.uploadKey,{bytes:Buffer.from(bytes),mime:mime||asset.mime});},
-  async inspect(key){const object=objects.get(key);if(!object)throw Error('Missing object');return {size:object.bytes.length,mime:object.mime,etag:createHash('md5').update(object.bytes).digest('hex')};},
+  // Large-file tests model provider metadata while retaining only a short signature.
+  put(id,bytes,mime,size=bytes.length){const asset=pending.get(id);objects.set(asset.uploadKey,{bytes:Buffer.from(bytes),size,mime:mime||asset.mime});},
+  async inspect(key){const object=objects.get(key);if(!object)throw Error('Missing object');return {size:object.size,mime:object.mime,etag:createHash('md5').update(object.bytes).digest('hex')};},
   async prefix(key){if(!objects.has(key))throw Error('Missing object');return objects.get(key).bytes.subarray(0,32);},
-  async promote(asset,etag){const object=objects.get(asset.uploadKey);if((await this.inspect(asset.uploadKey)).etag!==etag)throw Error('Object changed');objects.set(asset.key,{bytes:Buffer.from(object.bytes),mime:object.mime});promotions++;},
+  async promote(asset,etag){const object=objects.get(asset.uploadKey);if((await this.inspect(asset.uploadKey)).etag!==etag)throw Error('Object changed');objects.set(asset.key,{bytes:Buffer.from(object.bytes),size:object.size,mime:object.mime});promotions++;},
   async signDownload(asset){return 'https://storage.example/download/'+asset.id+'?disposition='+encodeURIComponent(disposition(asset));},
   async delete(key){objects.delete(key);},
  };
@@ -82,6 +84,72 @@ test('ZIP upload validates metadata and header before promotion, returns only st
  app.store.put(init.asset.id,Buffer.from('changed after finish'));
  const internal=await app.repository.getAsset(init.asset.id);
  assert.deepEqual(app.store.objects.get(internal.key).bytes,zip);
+});
+
+test('default 1 GiB policy accepts 228.3 MiB RAR metadata through verified completion',async t=>{
+ const app=await setup(t),size=Math.ceil(228.3*1024*1024);
+ const config=await (await app.request('/api/uploads/config',{...app.auth})).json();
+ assert.equal(config.maxBytes,1024**3);assert.equal(config.enabled,true);
+ const response=await app.post('/api/uploads/init',{name:'mods.rar',size,kind:'file'});
+ assert.equal(response.status,201);
+ const initial=await response.json();assert.equal(initial.maxBytes,config.maxBytes);assert.equal(initial.asset.size,size);
+ assert.equal(app.store.pending.get(initial.asset.id).size,size);
+ app.store.put(initial.asset.id,rar,undefined,size);
+ const completed=await app.post('/api/uploads/complete',{id:initial.asset.id});
+ assert.equal(completed.status,200);
+ const asset=(await completed.json()).asset;
+ assert.equal(asset.status,'ready');assert.equal(asset.size,size);assert.equal(asset.mime,'application/vnd.rar');
+ assert.equal((await app.request('/files/'+asset.id)).status,404);
+ assert.equal(app.store.promotions,1);
+ assert.ok([...app.store.objects.values()].every(object=>object.bytes.length<=32));
+});
+
+test('MAX_UPLOAD_BYTES override governs config, init, errors and pending completion after a limit change',async t=>{
+ const limit=512*1024*1024,app=await setup(t,{appOptions:{env:{...env,MAX_UPLOAD_BYTES:String(limit)}}});
+ const config=await (await app.request('/api/uploads/config',{...app.auth})).json();assert.equal(config.maxBytes,limit);
+ const tooLarge=await app.post('/api/uploads/init',{name:'too-large.zip',size:limit+1});
+ assert.equal(tooLarge.status,413);assert.match((await tooLarge.json()).error,/512 MiB/);assert.equal(app.store.pending.size,0);
+ const initial=await (await app.post('/api/uploads/init',{name:'boundary.zip',size:limit})).json();
+ assert.equal(initial.maxBytes,limit);app.store.put(initial.asset.id,zip,undefined,limit);
+ assert.equal((await app.post('/api/uploads/complete',{id:initial.asset.id})).status,200);
+ const pending=await (await app.post('/api/uploads/init',{name:'pending.zip',size:128*1024*1024})).json();
+ app.store.put(pending.asset.id,zip,undefined,pending.asset.size);
+ const smaller=await setup(t,{repository:app.repository,store:app.store,appOptions:{env:{...env,MAX_UPLOAD_BYTES:String(64*1024*1024)}}});
+ const denied=await smaller.post('/api/uploads/complete',{id:pending.asset.id});
+ assert.equal(denied.status,413);assert.match((await denied.json()).error,/64 MiB/);
+ assert.equal((await app.repository.getAsset(pending.asset.id)).status,'pending');
+ assert.equal((await smaller.request('/files/'+pending.asset.id,{...smaller.auth})).status,404);
+ assert.equal(app.store.promotions,1);
+});
+
+test('upload policy rejects invalid configuration and enforces the 5 GiB single-PUT ceiling',async t=>{
+ assert.equal(resolveUploadLimit(undefined),1024**3);
+ assert.equal(resolveUploadLimit(String(MAX_SINGLE_PUT_BYTES)),5*1024**3);
+ assert.equal(resolveUploadLimit(' 268435456 '),256*1024*1024);
+ for(const value of ['', '0', '-1', '1.5', '1e9', '1 GiB', 'Infinity', 'NaN', String(MAX_SINGLE_PUT_BYTES+1), String(Number.MAX_SAFE_INTEGER)]){
+  assert.throws(()=>createApp({env:{...env,MAX_UPLOAD_BYTES:value}}),/MAX_UPLOAD_BYTES/);
+ }
+ const app=await setup(t,{appOptions:{env:{...env,MAX_UPLOAD_BYTES:String(MAX_SINGLE_PUT_BYTES)}}});
+ const config=await (await app.request('/api/uploads/config',{...app.auth})).json();assert.equal(config.maxBytes,MAX_SINGLE_PUT_BYTES);
+ const accepted=await app.post('/api/uploads/init',{name:'maximum.zip',size:MAX_SINGLE_PUT_BYTES});
+ assert.equal(accepted.status,201);assert.equal((await accepted.json()).maxBytes,MAX_SINGLE_PUT_BYTES);
+ const denied=await app.post('/api/uploads/init',{name:'over-ceiling.zip',size:MAX_SINGLE_PUT_BYTES+1});
+ assert.equal(denied.status,413);assert.match((await denied.json()).error,/5 GiB/);
+});
+
+test('a large upload with mismatched final-copy size never becomes ready or accessible',async t=>{
+ const app=await setup(t),size=256*1024*1024;
+ const initial=await (await app.post('/api/uploads/init',{name:'copy-mismatch.zip',size})).json();
+ app.store.put(initial.asset.id,zip,undefined,size);
+ const promote=app.store.promote.bind(app.store);
+ app.store.promote=async(asset,etag)=>{await promote(asset,etag);app.store.objects.get(asset.key).size=size-1;};
+ const completed=await app.post('/api/uploads/complete',{id:initial.asset.id});
+ assert.equal(completed.status,503);
+ assert.match((await completed.json()).error,/endgültig gespeichert/);
+ assert.equal((await app.repository.getAsset(initial.asset.id)).status,'pending');
+ assert.equal((await app.request('/files/'+initial.asset.id,{...app.auth})).status,404);
+ assert.equal((await app.request('/files/'+initial.asset.id)).status,404);
+ assert.equal((await app.post('/api/items',{title:'Unverified file',attachments:[{id:initial.asset.id}]})).status,409);
 });
 
 test('mismatched size, MIME and file signatures stay private and cannot be attached',async t=>{

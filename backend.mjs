@@ -6,7 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {createNeonRepository} from './repository.mjs';
 import {createS3Storage, hasStorageConfig, disposition} from './object-storage.mjs';
 import {createDiscordBot} from './discord-bot.mjs';
-import {MAX_ASSET_BYTES, MAX_ATTACHMENTS, IMAGE_TYPES, UUID, uploadRecord, validatePrefix, assetView, normalizeItem, normalizeSettings, publicItem, referencedAssetIds} from './workspace.mjs';
+import {resolveUploadLimit, validateUploadSize, MAX_ATTACHMENTS, IMAGE_TYPES, UUID, uploadRecord, validatePrefix, assetView, normalizeItem, normalizeSettings, publicItem, referencedAssetIds} from './workspace.mjs';
 
 const ID = /^\d{17,20}$/;
 const SESSION_DURATION = 12 * 60 * 60 * 1000;
@@ -105,6 +105,7 @@ const PRIVATE_FILES = new Map([
 
 // Dependency injection keeps auth checks testable without secrets or a live Discord request.
 export function createApp({env = process.env, clock = Date.now, discordFetch = globalThis.fetch, assetRoot = ROOT, sessionDuration = SESSION_DURATION, repository: injectedRepository, objectStorage: injectedStorage, bot: injectedBot} = {}) {
+  const maxUploadBytes = resolveUploadLimit(env.MAX_UPLOAD_BYTES);
   const guild = env.DISCORD_GUILD_ID || '';
   const token = env.DISCORD_BOT_TOKEN || '';
   const password = env.ADMIN_PASSWORD || '';
@@ -316,16 +317,16 @@ export function createApp({env = process.env, clock = Date.now, discordFetch = g
       if ((path === '/api/live/channels'||path==='/api/channels') && req.method === 'GET') return reply(req, res, 200, await channels());
       if (path === '/api/uploads/config' && isRead) {
         if(uploadConfigured)await storage();
-        return reply(req,res,200,{enabled:uploadConfigured,maxBytes:MAX_ASSET_BYTES,maxAttachments:MAX_ATTACHMENTS,imageTypes:IMAGE_TYPES,fileTypes:'any'});
+        return reply(req,res,200,{enabled:uploadConfigured,maxBytes:maxUploadBytes,maxAttachments:MAX_ATTACHMENTS,imageTypes:IMAGE_TYPES,fileTypes:'any'});
       }
       if(path==='/api/assets'&&isRead){const repo=await repository();return reply(req,res,200,(await repo.listAssets()).map(asset=>assetView(asset,canonicalOrigin(req))));}
       if(path==='/api/uploads/init'&&req.method==='POST'){
         checkCSRF(req,session);const data=await readJSON(req),repo=await repository(),store=await storage();
         if((await repo.listAssets()).filter(asset=>asset.status==='pending').length>=30)fail('Es gibt bereits 30 offene Uploads. Entferne zuerst unvollständige Dateien aus deiner Mediathek.',409);
-        const asset=uploadRecord(data,canonicalOrigin(req),clock());
+        const asset=uploadRecord(data,canonicalOrigin(req),clock(),maxUploadBytes);
         let upload;try{upload=await store.signUpload(asset);}catch{fail('Der Upload konnte nicht vorbereitet werden. Bitte erneut versuchen.',503);}
         await repo.createAsset(asset);
-        return reply(req,res,201,{asset:assetView(asset,canonicalOrigin(req)),upload,maxBytes:MAX_ASSET_BYTES});
+        return reply(req,res,201,{asset:assetView(asset,canonicalOrigin(req)),upload,maxBytes:maxUploadBytes});
       }
       if(path==='/api/uploads/complete'&&req.method==='POST'){
         checkCSRF(req,session);const data=await readJSON(req);if(!UUID.test(data.id||''))fail('Ungültige Datei-ID.');
@@ -334,7 +335,8 @@ export function createApp({env = process.env, clock = Date.now, discordFetch = g
         if(asset.status==='ready')return reply(req,res,200,{asset:assetView(asset,canonicalOrigin(req))});
         let details,prefix;
         try{details=await store.inspect(asset.uploadKey);prefix=await store.prefix(asset.uploadKey);}catch{fail('Der Upload ist noch nicht vollständig angekommen. Warte kurz oder lade die Datei erneut hoch.',409);}
-        if(details.size!==asset.size||details.size>MAX_ASSET_BYTES)fail('Die hochgeladene Dateigröße stimmt nicht überein. Bitte lade die Datei erneut hoch.',413);
+        if(details.size!==asset.size)fail('Die hochgeladene Dateigröße stimmt nicht überein. Bitte lade die Datei erneut hoch.',413);
+        validateUploadSize(details.size,maxUploadBytes);
         if(details.mime!==asset.mime)fail('Der Dateityp stimmt nicht mit dem vorbereiteten Upload überein.',415);
         validatePrefix(asset,prefix);
         try{await store.promote(asset,details.etag);const final=await store.inspect(asset.key);if(final.size!==asset.size||final.mime!==asset.mime)throw Error('Copy mismatch');}catch{fail('Die Datei konnte noch nicht endgültig gespeichert werden. Bitte Abschluss erneut versuchen.',503);}

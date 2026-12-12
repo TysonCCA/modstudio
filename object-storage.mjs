@@ -1,3 +1,5 @@
+export const UPLOAD_URL_TTL_SECONDS = 2 * 60 * 60;
+
 export function hasStorageConfig(env) {
   return Boolean(env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY && env.AWS_ENDPOINT_URL_S3 && env.AWS_REGION && env.S3_BUCKET);
 }
@@ -16,8 +18,9 @@ export async function createS3Storage(env) {
     origin: endpoint.origin,
     async signUpload(asset) {
       const command = new PutObjectCommand({Bucket, Key: asset.uploadKey, ContentType: asset.mime, ContentLength: asset.size});
-      const url = await getSignedUrl(client, command, {expiresIn: 600, signableHeaders: new Set(['content-type', 'content-length'])});
-      return {url, method: 'PUT', headers: {'Content-Type': asset.mime}, expiresAt: Date.now() + 600000};
+      const signingDate = new Date();
+      const url = await getSignedUrl(client, command, {signingDate, expiresIn: UPLOAD_URL_TTL_SECONDS, signableHeaders: new Set(['content-type', 'content-length'])});
+      return {url, method: 'PUT', headers: {'Content-Type': asset.mime}, expiresAt: signingDate.getTime() + UPLOAD_URL_TTL_SECONDS * 1000};
     },
     async inspect(key) {
       const head = await client.send(new HeadObjectCommand({Bucket, Key: key}));
