@@ -53,7 +53,7 @@ h1>span{display:block;white-space:nowrap;margin-top:2px;color:#aca3be;background
 .intro-foot{display:flex;align-items:center;gap:27px;margin-top:20px;color:#8f899b;font-size:8px;letter-spacing:.22em;font-weight:500;max-width:520px}
 .intro-foot-line{height:1px;flex:1;background:rgba(255,255,255,.07)}
 .access{position:relative;width:100%;max-width:440px;margin:auto;z-index:2}
-.access::before{content:"";position:absolute;inset:12% -25%;background:radial-gradient(ellipse,rgba(111,88,157,.11),transparent 66%);z-index:-1;pointer-events:none}
+.access::before{content:"";position:absolute;inset:12% 0 12% -25%;background:radial-gradient(ellipse,rgba(111,88,157,.11),transparent 66%);z-index:-1;pointer-events:none}
 .login-card{position:relative;isolation:isolate;overflow:hidden;border:1px solid rgba(232,222,255,.14);border-radius:26px;padding:37px 36px 0;background:linear-gradient(145deg,rgba(255,255,255,.055),rgba(255,255,255,.022) 35%,rgba(255,255,255,.015) 75%,rgba(152,122,184,.05));box-shadow:0 30px 80px -30px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.09);backdrop-filter:blur(32px);-webkit-backdrop-filter:blur(32px)}
 .card-light{position:absolute;top:-1px;left:12%;height:1px;width:65%;background:linear-gradient(90deg,transparent,rgba(231,213,255,.65),transparent);z-index:2}
 .login-card::after{content:"";position:absolute;z-index:-1;inset:0;background:radial-gradient(ellipse at var(--light-x,90%) var(--light-y,0%),rgba(197,171,234,.05),transparent 50%);pointer-events:none}
