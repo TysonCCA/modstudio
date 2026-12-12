@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createApp} from '../backend.mjs';
+import {createMemoryRepository} from '../repository.mjs';
 
 // Synthetic test credentials only. Every Discord call is replaced by a local stub.
 const credentials = {username: 'creator', password: 'synthetic-only-passphrase'};
@@ -182,18 +183,19 @@ test('unconfigured admin still gets the login design with a useful unavailable s
 });
 
 test('authenticated publishing retains guild scope and suppresses mentions using only a stub transport', async t => {
-  const app = await setup(t, {env: {...env, DISCORD_GUILD_ID: '1580091665119580000', DISCORD_BOT_TOKEN: 'synthetic-discord-token-not-a-real-secret'}});
+  const app = await setup(t, {repository:createMemoryRepository(),bot:{status:async()=>({state:'ready',readyForPublish:true,bot:{id:'1581314690166947002'},guild:{id:'1580091665119580000'},channels:[{id:'1581314690166947000',name:'releases',sendable:true}]}),stop:async()=>{}},env: {...env, DISCORD_APPLICATION_ID:'1581314690166947002',DISCORD_GUILD_ID: '1580091665119580000', DISCORD_BOT_TOKEN: 'synthetic-discord-token-not-a-real-secret'}});
   const auth = await app.login();
-  const data = {channel: '1581314690166947000', item: {title: 'Preview release', description: 'A controlled local test @everyone', blocks: [{type: 'text', content: 'Details'}]}};
+  const draft=await (await app.request('/api/items',{json:{title:'Preview release',description:'A controlled local test @everyone',blocks:[{type:'text',content:'Details'}]},cookie:auth.cookie,csrf:auth.csrfToken})).json();
+  const data = {channel: '1581314690166947000', id:draft.id};
   assert.equal((await app.request('/api/live/publish', {json: data, cookie: auth.cookie})).status, 403);
   assert.equal(app.calls.length, 0);
   const response = await app.request('/api/live/publish', {json: data, cookie: auth.cookie, csrf: auth.csrfToken});
   assert.equal(response.status, 200);
   const result = await response.json();
   assert.match(result.url, /^https:\/\/discord\.com\/channels\/1580091665119580000\//);
-  assert.equal(app.calls.length, 2);
-  assert.equal(app.calls[1].request.method, 'POST');
-  const payload = JSON.parse(app.calls[1].request.body);
+  assert.equal(app.calls.length, 1);
+  assert.equal(app.calls[0].request.method, 'POST');
+  const payload = JSON.parse(app.calls[0].request.body);
   assert.deepEqual(payload.allowed_mentions, {parse: []});
   assert.equal(payload.flags, 32768);
   assert.equal((await app.request('/api/live/publish', {json: {...data, channel: '1581314690166947999'}, cookie: auth.cookie, csrf: auth.csrfToken})).status, 403);
@@ -201,10 +203,13 @@ test('authenticated publishing retains guild scope and suppresses mentions using
 });
 
 test('unsupported roles and oversized component content fail before a Discord request', async t => {
-  const app = await setup(t);
+  const app = await setup(t,{repository:createMemoryRepository()});
   const auth = await app.login();
   for (const item of [{title: 'Exclusive', role: '1581314690166947000'}, {title: 'Too many', blocks: Array.from({length: 13}, () => ({type: 'divider'}))}]) {
-    const response = await app.request('/api/live/publish', {json: {channel: '1581314690166947000', item}, cookie: auth.cookie, csrf: auth.csrfToken});
+    const saved=await app.request('/api/items',{json:item,cookie:auth.cookie,csrf:auth.csrfToken});
+    if(item.blocks){assert.equal(saved.status,400);continue;}
+    const draft=await saved.json();
+    const response = await app.request('/api/live/publish', {json: {channel: '1581314690166947000', id:draft.id}, cookie: auth.cookie, csrf: auth.csrfToken});
     assert.equal(response.status, 400);
   }
   assert.equal(app.calls.length, 0);

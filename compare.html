@@ -1,1 +1,51 @@
-<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mod Studio · Collection</title><link rel="stylesheet" href="./style.css"><body><main class="public"><a class="brand" href="./compare.html"><span class="mark">M</span> MOD STUDIO / COLLECTION</a><p class="pages-notice">Lokaler Demo-Katalog · Nur in diesem Browser gespeicherte Entwürfe.</p><a href="./studio.html">← Creator Studio</a><p><a href="./index.html">Öffentliche Collection ↗</a> · <a href="https://discord.gg/4xsXZFhyDQ">Discord ↗</a></p><div id="content"><p class="muted">Laden …</p></div></main><script src="./demo-api.js" defer></script><script src="./compare.js" defer></script></body></html>
+<!doctype html>
+<html lang="de" data-runtime="preview">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08090e">
+  <meta name="description" content="MOD STUDIO Releases — vergleiche Vorher-Nachher-Bilder und lade die Dateien zu deinem FiveM-Release herunter.">
+  <title>Collection · MOD STUDIO</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./site.css">
+  <script src="./compare.js" defer></script>
+  <script src="./site.js" defer></script>
+</head>
+<body class="compare-page" data-page="compare">
+  <a class="skip" href="#collection">Zum Release springen</a>
+  <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="arrow-up" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+    <symbol id="search-icon" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="mark-icon" viewBox="0 0 32 32"><path d="M5 25V7h5l6 8 6-8h5v18h-5V15l-6 8-6-8v10Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="discord-icon" viewBox="0 0 24 24"><path d="M8 5a20 20 0 0 0-4 1c-2 3-3 6-3 10a16 16 0 0 0 5 3l1-2m10 0 1 2a16 16 0 0 0 5-3c0-4-1-7-3-10a20 20 0 0 0-4-1l-1 2a20 20 0 0 0-6 0L8 5Z"/><path d="M6 16c4 2 8 2 12 0"/><circle cx="8" cy="12" r="1"/><circle cx="16" cy="12" r="1"/></symbol>
+    <symbol id="lock-icon" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></symbol>
+  </defs></svg>
+  <div class="page-atmosphere" aria-hidden="true"></div>
+  <header class="nav" id="top">
+    <div class="header-shell">
+      <a class="brand" href="https://tysoncca.github.io/modstudio/" aria-label="MOD STUDIO Startseite"><span class="brand-mark"><svg class="icon"><use href="#mark-icon"/></svg></span><span>MOD STUDIO<span class="brand-dot">/</span></span></a>
+      <nav class="navlinks" id="main-nav" aria-label="Hauptnavigation">
+        <a href="#collection">Collection</a><a href="https://tysoncca.github.io/modstudio/#experience">Das Studio</a><a href="https://tysoncca.github.io/modstudio/#community">Community</a>
+        <a class="mobile-login" href="https://modstudio-discord.onrender.com/login">Creator Login ↗</a>
+      </nav>
+      <div class="nav-actions"><a class="nav-login" href="https://modstudio-discord.onrender.com/login"><svg class="icon"><use href="#lock-icon"/></svg>Creator Login<svg class="icon tiny"><use href="#arrow-up"/></svg></a><button type="button" class="menu-toggle" aria-label="Menü öffnen" aria-expanded="false" aria-controls="main-nav"><span></span><span></span></button></div>
+    </div>
+  </header>
+  <main>
+    <section class="section collection-section" id="collection" aria-labelledby="collection-title">
+      <div class="wrap">
+        <div class="sectionhead"><div><div class="eyebrow"><span class="section-number">01</span> THE COLLECTION</div><h1 id="collection-title">Dein nächstes <span class="soft-text">Detail.</span></h1><p class="sub">Releases ansehen. Unterschiede vergleichen. Dateien herunterladen.</p></div><a class="textlink" href="https://tysoncca.github.io/modstudio/">Zur Website<svg class="icon tiny"><use href="#arrow-up"/></svg></a></div>
+        <div class="collection-shell">
+          <div id="catalog-sync" class="catalog-sync" role="status" aria-live="polite" hidden></div>
+          <div class="filters" id="catalog-filters"><label class="search-field"><svg class="icon"><use href="#search-icon"/></svg><input id="search" type="search" placeholder="Deinen nächsten Look finden …" aria-label="Mods durchsuchen" autocomplete="off"></label><div class="filter-select"><select id="category" aria-label="Kategorie"><option value="">Alle Kategorien</option></select></div><div class="filter-select"><select id="sort" aria-label="Sortierung"><option value="featured">Highlights zuerst</option><option value="new">Neueste zuerst</option><option value="name">Name A–Z</option></select></div></div>
+          <div class="catalog-meta"><span id="result-count" class="resultline" aria-live="polite">Collection wird geladen …</span><span class="catalog-label">FIVEM MOD COLLECTION</span></div>
+          <div id="catalog-grid" class="grid"><div class="empty loading-state"><span class="loader" aria-hidden="true"></span><p>Collection wird geladen …</p></div></div>
+          <noscript><p class="no-script">Aktiviere JavaScript, um Releases und Downloads anzuzeigen. Bei Fragen hilft dir <a href="https://discord.gg/4xsXZFhyDQ">unsere Discord-Community</a>.</p></noscript>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="footer"><div class="wrap"><div class="footer-bottom"><span>© 2026 MOD STUDIO</span><span>Dein Spiel. Dein Stil.</span><a href="https://discord.gg/4xsXZFhyDQ">Discord ↗</a></div></div></footer>
+</body>
+</html>

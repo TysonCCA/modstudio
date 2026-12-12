@@ -9,9 +9,17 @@
   const filters = $('#catalog-filters');
   const invite = 'https://discord.gg/4xsXZFhyDQ';
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const pageTitle = 'MOD STUDIO — Dein Spiel. Dein Stil.';
+  const pageTitle = document.body.dataset.page === 'compare' ? 'Collection · MOD STUDIO' : 'MOD STUDIO — Dein Spiel. Dein Stil.';
+  const backendOrigin = 'https://modstudio-discord.onrender.com';
+  const catalogEndpoint = location.origin === backendOrigin || document.documentElement.dataset.runtime === 'live'
+    ? '/api/catalog' : backendOrigin + '/api/catalog';
+  const syncStatus = $('#catalog-sync');
   let mods = [];
   let loading = false;
+  let hasCatalog = false;
+  let catalogState = 'loading';
+  let catalogUpdatedAt = '';
+
 
   function node(tag, text, className) {
     const element = document.createElement(tag);
@@ -31,7 +39,7 @@
   function safeURL(value) {
     if (typeof value !== 'string' || !value.trim()) return '';
     try {
-      const url = new URL(value, location.href);
+      const url = new URL(value, value.startsWith('/files/') ? backendOrigin : location.href);
       return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
     } catch { return ''; }
   }
@@ -88,6 +96,7 @@
   }
   function catalogURL(id) {
     const url = new URL(location.href);
+    url.searchParams.delete('id');
     if (id) url.searchParams.set('mod', id);
     else url.searchParams.delete('mod');
     url.hash = 'collection';
@@ -105,6 +114,7 @@
     return anchor;
   }
   function draw() {
+    if (!hasCatalog) return;
     filters.hidden = false;
     document.title = pageTitle;
     const query = search.value.toLocaleLowerCase('de').trim();
@@ -115,8 +125,8 @@
     ));
     if (sort.value === 'name') list.sort((a, b) => a.title.localeCompare(b.title, 'de'));
     else list.sort((a, b) => (sort.value === 'featured' ? Number(!!b.featured) - Number(!!a.featured) : 0) ||
-      (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
-    result.textContent = list.length + ' ' + (list.length === 1 ? 'Release' : 'Releases');
+      (Date.parse(b.date || b.createdAt) || 0) - (Date.parse(a.date || a.createdAt) || 0));
+    result.textContent = list.length + ' ' + (list.length === 1 ? 'Release' : 'Releases') + (catalogState === 'snapshot' || catalogState === 'stale' ? ' · gespeicherter Stand' : '');
     if (!list.length) {
       empty(mods.length ? 'Noch nicht dein Look?' : 'Gutes braucht eine eigene Handschrift.',
         mods.length ? 'Zu diesen Filtern gibt es gerade kein Release. Versuch einen anderen Suchbegriff oder setze die Filter zurück.' :
@@ -202,13 +212,8 @@
       ['Voraussetzungen', mod.requirements], ['Lizenz / Nutzung', mod.license]]) {
       if (value) content.append(node('h3', title), node('p', value, 'description'));
     }
-    const download = safeURL(mod.download);
+    content.append(downloadSection(mod));
     const actions = node('div', null, 'actions');
-    if (download && !mod.role && !mod.locked) {
-      const anchor = link(mod.buttonLabel || 'Download', download, 'btn primary');
-      anchor.append(icon('arrow-up'));
-      actions.append(anchor);
-    } else actions.append(node('p', 'Für dieses Release ist noch kein öffentlicher Download hinterlegt.', 'sub'));
     actions.append(link('Support auf Discord ↗', invite));
     const shareStatus = node('p', null, 'sub');
     shareStatus.id = 'share-status';
@@ -224,43 +229,188 @@
     result.textContent = 'Release-Details';
     document.title = mod.title + ' · MOD STUDIO';
   }
+  function formatBytes(value) {
+    if (!Number.isSafeInteger(value) || value < 0) return '';
+    if (value === 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const unit = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
+    const size = value / (1024 ** unit);
+    return size.toLocaleString('de-DE', { maximumFractionDigits: unit > 0 && size < 100 ? 1 : 0 }) + ' ' + units[unit];
+  }
+  function fileType(file) {
+    const extension = String(file.name || '').match(/\.([a-z0-9]{1,10})$/i)?.[1];
+    if (extension) return extension.toUpperCase();
+    const mimeTypes = {
+      'application/zip': 'ZIP', 'application/x-zip-compressed': 'ZIP',
+      'application/vnd.rar': 'RAR', 'application/x-rar-compressed': 'RAR',
+      'application/x-7z-compressed': '7Z', 'application/pdf': 'PDF',
+      'text/plain': 'TXT', 'image/png': 'PNG', 'image/jpeg': 'JPG',
+      'image/webp': 'WEBP', 'image/gif': 'GIF', 'application/octet-stream': 'DATEI'
+    };
+    return mimeTypes[file.mime] || (String(file.mime || '').startsWith('image/') ? 'BILD' : 'DATEI');
+  }
+  function fileNameFromURL(url) {
+    try {
+      const path = new URL(url).pathname;
+      if (path.startsWith('/files/')) return '';
+      const name = decodeURIComponent(path.split('/').pop() || '');
+      return /\.[a-z0-9]{1,10}$/i.test(name) ? name : '';
+    } catch { return ''; }
+  }
+  function releaseFiles(mod) {
+    if (mod.role || mod.locked) return [];
+    const attachments = (Array.isArray(mod.attachments) ? mod.attachments : []).filter(file => file && typeof file === 'object');
+    const primaryURL = safeURL(mod.download);
+    const seen = new Set();
+    const files = [];
+    if (primaryURL) {
+      const meta = attachments.find(file => safeURL(file.url) === primaryURL || (mod.downloadAssetId && file.id === mod.downloadAssetId)) || {};
+      files.push({ ...meta, url: primaryURL, name: String(meta.name || fileNameFromURL(primaryURL) || mod.buttonLabel || 'Hauptdownload'), primary: true });
+      seen.add(primaryURL);
+    }
+    for (const file of attachments) {
+      const url = safeURL(file.url);
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      files.push({ ...file, url, name: String(file.name || fileNameFromURL(url) || 'Datei'), primary: false });
+    }
+    return files;
+  }
+  function downloadSection(mod) {
+    const section = node('section', null, 'release-files');
+    section.setAttribute('aria-label', 'Downloads für ' + mod.title);
+    const files = releaseFiles(mod);
+    section.append(node('h3', 'Downloads'));
+    if (!files.length) {
+      section.append(node('p', 'Für dieses Release ist noch keine öffentliche Datei hinterlegt.', 'sub'));
+      return section;
+    }
+    const allSizesKnown = files.every(file => Number.isSafeInteger(file.size) && file.size >= 0);
+    const size = allSizesKnown ? formatBytes(files.reduce((sum, file) => sum + file.size, 0)) : '';
+    section.append(node('p', files.length + (files.length === 1 ? ' Datei' : ' Dateien') + (size ? ' · ' + size + ' gesamt' : ''), 'sub'));
+    const list = node('ul', null, 'download-list');
+    for (const file of files) {
+      const row = node('li', null, 'download-file' + (file.primary ? ' primary-file' : ''));
+      const type = fileType(file);
+      const badge = node('span', type, 'file-badge');
+      badge.setAttribute('aria-hidden', 'true');
+      const info = node('div', null, 'file-info');
+      info.append(node('strong', file.name), node('span', [file.primary ? 'Hauptdatei' : '', type, formatBytes(file.size)].filter(Boolean).join(' · ')));
+      const action = link(file.primary ? (mod.buttonLabel || 'Herunterladen') : 'Herunterladen', file.url, file.primary ? 'btn primary file-download' : 'btn file-download');
+      action.setAttribute('aria-label', file.name + ' herunterladen');
+      action.target = '_blank';
+      action.rel = 'noopener noreferrer';
+      if (new URL(file.url).origin === location.origin) action.download = file.name;
+      action.append(icon('arrow-up'));
+      row.append(badge, info, action);
+      list.append(row);
+    }
+    section.append(list);
+    return section;
+  }
   function route() {
-    const id = new URLSearchParams(location.search).get('mod');
+    if (!hasCatalog) return;
+    const query = new URLSearchParams(location.search);
+    const id = query.get('mod') || query.get('id');
     if (id) {
       const mod = mods.find(mod => mod.id === id);
       if (mod) { detail(mod); return; }
       filters.hidden = true;
-      const notice = empty('Dieses Release ist nicht verfügbar.', 'Vielleicht wurde es verschoben oder noch nicht veröffentlicht.', { kicker: 'RELEASE NICHT GEFUNDEN' });
+      const oldSnapshot = catalogState === 'snapshot' || catalogState === 'stale';
+      const notice = empty(oldSnapshot ? 'Dieses Release fehlt im gespeicherten Stand.' : 'Dieses Release ist nicht verfügbar.',
+        oldSnapshot ? 'Der aktuelle Katalog ist gerade nicht erreichbar. Lade ihn erneut, um neuere Releases zu sehen.' : 'Vielleicht wurde es verschoben oder noch nicht veröffentlicht.',
+        { kicker: oldSnapshot ? 'AKTUELLER STAND FEHLT' : 'RELEASE NICHT GEFUNDEN' });
+      if (oldSnapshot) notice.append(button('Aktuellen Katalog laden', start), document.createTextNode(' '));
       notice.append(routeLink('Zur Collection', null));
-      result.textContent = 'Nicht gefunden';
+      result.textContent = oldSnapshot ? 'Aktueller Stand nicht erreichbar' : 'Nicht gefunden';
       document.title = 'Release nicht verfügbar · MOD STUDIO';
       return;
     }
     draw();
   }
+  function normalizeCatalog(data) {
+    if (!data || !Array.isArray(data.mods)) throw new Error('Ungültiger Katalog');
+    const seen = new Set();
+    const entries = data.mods.filter(mod => mod && typeof mod.id === 'string' && mod.id.trim() && typeof mod.title === 'string' &&
+      mod.title.trim() && (!mod.type || mod.type === 'mod') && mod.published !== false && !mod.role && !mod.locked && !seen.has(mod.id) && seen.add(mod.id));
+    return { mods: entries, updatedAt: typeof data.updatedAt === 'string' && Number.isFinite(Date.parse(data.updatedAt)) ? data.updatedAt : '' };
+  }
+  async function fetchCatalog(url, timeout) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch(url, { cache: 'no-store', credentials: 'omit', headers: { Accept: 'application/json' }, signal: controller.signal });
+      if (!response.ok) throw new Error('Katalog nicht erreichbar');
+      return normalizeCatalog(await response.json());
+    } finally { clearTimeout(timer); }
+  }
+  function showSync(state, message, allowRefresh = true) {
+    catalogState = state;
+    if (!syncStatus) return;
+    syncStatus.hidden = false;
+    syncStatus.dataset.state = state;
+    const label = node('p', message);
+    syncStatus.replaceChildren(label);
+    if (allowRefresh) {
+      const refresh = button(state === 'live' ? 'Aktualisieren' : 'Erneut versuchen', start, 'catalog-refresh');
+      refresh.disabled = loading;
+      syncStatus.append(refresh);
+    } else syncStatus.append(node('span', null, 'sync-spinner'));
+  }
+  function applyCatalog(data, state) {
+    mods = data.mods;
+    catalogUpdatedAt = data.updatedAt;
+    hasCatalog = true;
+    catalogState = state;
+    const previousCategory = category.value;
+    category.replaceChildren(new Option('Alle Kategorien', ''));
+    for (const value of [...new Set(mods.map(mod => mod.category).filter(value => typeof value === 'string' && value))].sort()) {
+      category.append(new Option(value, value));
+    }
+    if (Array.from(category.options).some(option => option.value === previousCategory)) category.value = previousCategory;
+    route();
+  }
+  function unavailable() {
+    filters.hidden = true;
+    result.textContent = 'Aktueller Stand nicht erreichbar';
+    const notice = empty('Die Verbindung braucht einen Moment.',
+      'Der aktuelle Katalog ist gerade nicht erreichbar. Es liegt auch kein veröffentlichter Ersatzstand vor. Versuch es erneut oder schau auf Discord vorbei.',
+      { kicker: 'COLLECTION NICHT ERREICHBAR' });
+    notice.append(button('Erneut versuchen', start), document.createTextNode(' '), link('Zum Discord ↗', invite));
+  }
   async function start() {
     if (loading) return;
     loading = true;
-    result.textContent = 'Collection wird geladen …';
+    if (!hasCatalog) { filters.hidden = true; result.textContent = 'Aktueller Katalog wird geladen …'; }
+    showSync('loading', hasCatalog ? 'Aktuellen Stand abrufen …' : 'Verbindung zur Live-Collection wird hergestellt …', false);
+    const slowNotice = setTimeout(() => showSync('loading', 'Die Verbindung braucht etwas länger. Der aktuelle Stand wird weiter geladen …', false), 6000);
+    // Fetch the published static backup in parallel; it never replaces a successful live response.
+    const backup = fetchCatalog('./catalog.json', 8000).then(value => ({ ok: true, value }), () => ({ ok: false }));
     try {
-      const response = await fetch('./catalog.json', { cache: 'no-cache' });
-      if (!response.ok) throw new Error('Katalog nicht erreichbar');
-      const data = await response.json();
-      if (!data || !Array.isArray(data.mods)) throw new Error('Ungültiger Katalog');
-      const seen = new Set();
-      mods = data.mods.filter(mod => mod && typeof mod.id === 'string' && mod.id.trim() && typeof mod.title === 'string' &&
-        mod.title.trim() && mod.published !== false && !mod.role && !mod.locked && !seen.has(mod.id) && seen.add(mod.id));
-      category.replaceChildren(new Option('Alle Kategorien', ''));
-      for (const value of [...new Set(mods.map(mod => mod.category).filter(value => typeof value === 'string' && value))].sort()) {
-        category.append(new Option(value, value));
-      }
-      route();
+      const data = await fetchCatalog(catalogEndpoint, 20000);
+      applyCatalog(data, 'live');
+      const checked = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+      showSync('live', 'Live-Collection · gerade um ' + checked + ' aktualisiert');
     } catch {
-      filters.hidden = true;
-      result.textContent = 'Collection gerade nicht verfügbar';
-      const notice = empty('Ein kurzer Zwischenstopp.', 'Die Collection konnte gerade nicht geladen werden. Versuch es noch einmal.', { kicker: 'VERBINDUNG UNTERBROCHEN' });
-      notice.append(button('Erneut versuchen', start), document.createTextNode(' '), link('Zum Discord ↗', invite));
-    } finally { loading = false; }
+      if (hasCatalog) {
+        showSync('stale', 'Der aktuelle Katalog ist gerade nicht erreichbar. Du siehst den zuletzt geladenen Stand.');
+        route();
+      } else {
+        const fallback = await backup;
+        if (fallback.ok && fallback.value.mods.length) {
+          applyCatalog(fallback.value, 'snapshot');
+          const dated = catalogUpdatedAt ? ' vom ' + new Date(catalogUpdatedAt).toLocaleDateString('de-DE') : '';
+          showSync('snapshot', 'Live-Verbindung unterbrochen · veröffentlichter Ersatzstand' + dated + '. Neuere Releases können fehlen.');
+        } else {
+          showSync('error', 'Der aktuelle Katalog konnte nicht geladen werden.');
+          unavailable();
+        }
+      }
+    } finally {
+      clearTimeout(slowNotice);
+      loading = false;
+      syncStatus?.querySelectorAll('button').forEach(button => { button.disabled = false; });
+    }
   }
 
   for (const [element, event] of [[search, 'input'], [category, 'change'], [sort, 'change']]) element.addEventListener(event, draw);
@@ -306,7 +456,7 @@
     });
   }
   const art = $('.hero-art');
-  if (window.matchMedia('(pointer: fine)').matches) {
+  if (art && window.matchMedia('(pointer: fine)').matches) {
     let frame = 0;
     art.addEventListener('pointermove', event => {
       if (reducedMotion.matches || frame) return;

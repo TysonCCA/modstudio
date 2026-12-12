@@ -1,4 +1,4 @@
-// Local drafts are intentionally kept in this browser; real Discord requests use live-api.js.
+// Static preview adapter and explicit access to legacy browser drafts. Live work uses the server.
 (() => {
  const key='mod-studio-pages-demo-v1';
  const fresh=()=>({items:[],settings:{brand:'MOD STUDIO',tagline:'Curated FiveM modifications',accent:'#b4a1ed',supportRole:'',ticketCategory:'',ticketTitle:'Support',ticketText:'How can we help?',roles:[]},stats:{},audit:[]});
@@ -8,6 +8,13 @@
  const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
  const realFetch=window.fetch.bind(window);
  window.ModStudioNativeFetch=realFetch;
+ window.ModStudioLocalDrafts=Object.freeze({
+  inspect(){
+   try{const raw=localStorage.getItem(key);if(!raw)return {present:false,state:fresh(),raw:null};const state=JSON.parse(raw);if(!state||typeof state!=='object'||!Array.isArray(state.items))return {present:true,state:null,raw,error:'Das alte Browser-Backup hat ein unbekanntes Format.'};return {present:true,state:structuredClone(state),raw};}
+   catch(error){return {present:true,state:null,raw:localStorage.getItem(key),error:'Das Browser-Backup konnte nicht gelesen werden. Exportiere es zur Wiederherstellung.'};}
+  },
+  export(){const raw=localStorage.getItem(key);return raw||JSON.stringify(fresh());}
+ });
  window.fetch=async (input,opts={})=>{
   const u=new URL(typeof input==='string'||input instanceof URL?String(input):input.url,location.href);
   if(u.origin!==location.origin||!u.pathname.startsWith('/api/')||u.pathname.startsWith('/api/auth/')||u.pathname.startsWith('/api/live/'))return realFetch(input,opts);
